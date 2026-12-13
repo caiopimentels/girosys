@@ -227,7 +227,8 @@ function salvarOperacao(PDO $pdo, array $dados): int
 
         if ($modoPagamento) {
             registrarPagamentoCliente($pdo, $operacaoId, $modoPagamento, ($dados['data_pagamento_cliente'] ?? '') ?: $dataBase, $contaPagamento,
-                ($dados['valor_pago_cliente'] ?? 0) ?: null, $dados['resto_cliente'] ?? 'desconto', ($dados['vencimento_resto_cliente'] ?? '') ?: null);
+                ($dados['valor_pago_cliente'] ?? 0) ?: null, $dados['resto_cliente'] ?? 'desconto', ($dados['vencimento_resto_cliente'] ?? '') ?: null,
+                $dados['pagamentos_extra'] ?? []);
         }
 
         // Títulos não cobriram o que foi adiantado: o residual vira conta a
@@ -260,8 +261,10 @@ function salvarOperacao(PDO $pdo, array $dados): int
  * Pago a menor ($valor < diferença): o que falta vira arredondamento
  * ($resto 'desconto' — fica de ganho) ou conta a pagar em $vencimentoResto ($resto 'agendar').
  */
-function registrarPagamentoCliente(PDO $pdo, int $operacaoId, string $modo, string $data, ?int $contaId, ?float $valor = null, string $resto = 'desconto', ?string $vencimentoResto = null): void
+function registrarPagamentoCliente(PDO $pdo, int $operacaoId, string $modo, string $data, ?int $contaId, ?float $valor = null, string $resto = 'desconto', ?string $vencimentoResto = null, array $extras = []): void
 {
+    // $extras: parte paga por outras contas — [['conta_id' => , 'valor' => ], ...].
+    // Sem valor na conta principal, ela paga o que as outras não cobriram.
     $stmt = $pdo->prepare('SELECT o.*, p.nome AS cliente_nome FROM operacoes o JOIN pessoas p ON p.id = o.cliente_id WHERE o.id = ?');
     $stmt->execute([$operacaoId]);
     $op = $stmt->fetch();
@@ -279,12 +282,32 @@ function registrarPagamentoCliente(PDO $pdo, int $operacaoId, string $modo, stri
         if (!$contaId) {
             throw new InvalidArgumentException('Escolha a conta de onde sai o valor pago ao cliente.');
         }
-        $pago = $valor !== null && $valor > 0 ? round($valor, 2) : $diferenca;
+        $partes = [];
+        foreach ($extras as $x) {
+            $xConta = idOuNull($x['conta_id'] ?? null);
+            $xValor = round((float) ($x['valor'] ?? 0), 2);
+            if (!$xConta && $xValor <= 0) {
+                continue;
+            }
+            if (!$xConta || $xValor <= 0) {
+                throw new InvalidArgumentException('Em "pagar parte por outra conta", informe a conta e o valor de cada parte.');
+            }
+            $partes[] = [$xConta, $xValor];
+        }
+        $totalExtras = round(array_sum(array_column($partes, 1)), 2);
+        $principal = $valor !== null && $valor > 0 ? round($valor, 2) : round($diferenca - $totalExtras, 2);
+        if ($principal <= 0) {
+            throw new InvalidArgumentException('As outras contas já cobrem a diferença ao cliente: tire uma delas ou diminua os valores.');
+        }
+        $pago = round($principal + $totalExtras, 2);
         if ($pago > $diferenca + 0.004) {
             throw new InvalidArgumentException('Valor pago (' . formatMoney($pago) . ') maior que a diferença ao cliente (' . formatMoney($diferenca) . '). O que passou é um repasse: lance em Repasses.');
         }
         $falta = round($diferenca - $pago, 2);
-        lancarMovimentacao($pdo, $contaId, $data, 'saida', $pago, "Operação #{$operacaoId} · pago a {$op['cliente_nome']}", 'operacao', $operacaoId);
+        lancarMovimentacao($pdo, $contaId, $data, 'saida', $principal, "Operação #{$operacaoId} · pago a {$op['cliente_nome']}", 'operacao', $operacaoId);
+        foreach ($partes as [$xConta, $xValor]) {
+            lancarMovimentacao($pdo, $xConta, $data, 'saida', $xValor, "Operação #{$operacaoId} · pago a {$op['cliente_nome']} (parte)", 'operacao', $operacaoId);
+        }
         $pdo->prepare('UPDATE operacoes SET valor_pago_cliente = ?, conta_pagamento_id = ?, desconto_pagamento = ? WHERE id = ?')
             ->execute([$pago, $contaId, $falta > 0 && $resto !== 'agendar' ? $falta : 0, $operacaoId]);
         if ($falta > 0 && $resto === 'agendar') {

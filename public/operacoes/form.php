@@ -24,6 +24,8 @@ $estado = [
     'residual_vencimento' => date('Y-m-d', strtotime('+30 days')),
     'titulos' => [],
     'adiantamentos' => [], // [{id, valor_usado}] marcados (quando volta com erro)
+    'pagamentos_extra' => [], // [{conta_id, valor}] parte paga por outras contas
+    'registrar_boletos' => null, // null = padrão das contas (Configurações › API do banco)
 ];
 
 if (!empty($_GET['cliente'])) {
@@ -55,7 +57,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $adiantamentos[] = ['id' => (int) ($a['id'] ?? 0), 'valor_usado' => paraDecimal($a['valor_usado'] ?? '')];
     }
 
+    // Parte do pagamento ao cliente feita por outras contas.
+    $pagamentosExtra = [];
+    foreach ((array) ($_POST['pagamentos_extra'] ?? []) as $x) {
+        $pagamentosExtra[] = ['conta_id' => (string) ($x['conta_id'] ?? ''), 'valor' => paraDecimal($x['valor'] ?? '')];
+    }
+
     $estado = [
+        'pagamentos_extra' => $pagamentosExtra,
+        'registrar_boletos' => isset($_POST['registrar_boletos']),
         'cliente_nome' => input('cliente_nome'),
         'cliente_documento' => input('cliente_documento'),
         'data_base' => dataInput('data_base') ?? '',
@@ -102,11 +112,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'resto_cliente' => $estado['resto_cliente'],
             'vencimento_resto_cliente' => $estado['vencimento_resto_cliente'],
             'conta_pagamento_id' => $estado['conta_pagamento_id'],
+            'pagamentos_extra' => $estado['pagamentos_extra'],
             'residual_modo' => $estado['residual_modo'],
             'residual_vencimento' => $estado['residual_vencimento'],
         ]);
         registrarAtividade('operacoes', 'criacao', 'Gravada a ' . resumoOperacaoAuditoria($pdo, $operacaoId) . descricaoPagamentoClienteAuditoria($pdo, $operacaoId));
         flash('success', 'Operação #' . $operacaoId . ' gravada. Os títulos já estão em Contas a receber.');
+        // Boletos no Inter: só dos títulos que caem numa conta do Inter pronta e cujo tipo registra boleto.
+        // A operação já está gravada: se o banco recusar algum, ele fica para registrar depois.
+        if ($estado['registrar_boletos'] && usuarioTemPermissao('emitir_boleto') && ($contasProntas = array_column(contasInter($pdo), 'id'))) {
+            $stmt = $pdo->prepare('SELECT * FROM contas_receber WHERE operacao_id = ? AND juros IS NOT NULL');
+            $stmt->execute([$operacaoId]);
+            $ids = array_column(array_filter($stmt->fetchAll(), fn ($t) => in_array((int) $t['conta_destino_id'], array_map('intval', $contasProntas), true) && !motivoNaoRegistrarBoleto($pdo, $t)), 'id');
+            if ($ids) {
+                @set_time_limit(300);
+                [$registrados, , $falhas] = registrarBoletosLote($pdo, $ids);
+                if ($registrados) {
+                    flash('success', count($registrados) . ' boleto(s) registrado(s) no Inter.');
+                }
+                if ($falhas) {
+                    flash('warning', 'Boletos não registrados (registre depois em Contas a receber): ' . implode(' · ', array_slice($falhas, 0, 5)) . (count($falhas) > 5 ? ' · e mais ' . (count($falhas) - 5) : ''));
+                }
+            }
+        }
         redirect('/operacoes/ver.php?id=' . $operacaoId);
     } catch (InvalidArgumentException $e) {
         if ($pdo->inTransaction()) {
@@ -183,7 +211,30 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <button type="button" class="pilula ms-auto" id="btn-parcelas" title="Ex.: R$ 3.000 em 3x ou 30 60 90"><i class="bi bi-magic"></i> Lançar parcelas</button>
             </div>
             <?php // Cada título é um cartão montado pelo assets/js/operacao.js; clique no pagador para CPF, banco, nº e conta. ?>
-            <div class="titulos-cabecalho"><span></span><span>Tipo</span><span>Vencimento</span><span>Valor</span><span>Pagador e conta</span><span class="text-end">Líquido</span><span></span></div>
+            <div class="d-flex align-items-center gap-2 mb-2 px-1">
+                <label class="form-check mb-0 small text-muted"><input type="checkbox" class="form-check-input" id="selecionar-titulos"> Selecionar todos</label>
+                <span class="small text-muted ms-auto d-none d-md-inline">Clique no nome do pagador para editar · marque vários para alterar de uma vez</span>
+            </div>
+            <?php // Aparece com títulos marcados: troca pagador, conta ou tipo de todos de uma vez (assets/js/operacao.js). ?>
+            <div class="lote-titulos" id="lote-titulos" hidden>
+                <div class="lote-titulos-qtd"><strong id="lote-qtd">0</strong> selecionado(s)</div>
+                <div class="lote-grupo">
+                    <input type="text" id="lote-pagador" class="form-control form-control-sm" placeholder="Novo pagador" data-busca-pessoa="pagador" autocomplete="off-busca">
+                    <input type="text" id="lote-documento" class="form-control form-control-sm" placeholder="CPF/CNPJ" inputmode="numeric" autocomplete="off-busca" style="max-width: 150px;">
+                    <button type="button" class="btn btn-sm btn-dark" id="lote-aplicar-pagador">Trocar pagador</button>
+                </div>
+                <select id="lote-conta" class="form-select form-select-sm" style="max-width: 190px;">
+                    <option value="">Cai na conta...</option>
+                    <?php foreach ($contasJs as $cj): ?><option value="<?= (int) $cj['id'] ?>"><?= e($cj['nome']) ?></option><?php endforeach; ?>
+                    <option value="nenhuma">— sem conta —</option>
+                </select>
+                <select id="lote-tipo" class="form-select form-select-sm" style="max-width: 150px;">
+                    <option value="">Tipo...</option>
+                    <?php foreach (tiposTitulo() as $k => $v): ?><option value="<?= e($k) ?>"><?= e($v) ?></option><?php endforeach; ?>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-danger" id="lote-remover"><i class="bi bi-trash3"></i></button>
+                <button type="button" class="btn-icone ms-auto" id="lote-limpar" title="Desmarcar"><i class="bi bi-x-lg"></i></button>
+            </div>
             <div class="lista-titulos" id="tabela-titulos"></div>
             <button type="button" class="titulo-novo" id="btn-add-titulo"><i class="bi bi-plus-lg"></i> Adicionar título <span class="text-muted small ms-2">ou <kbd>Enter</kbd> no valor</span></button>
             <div class="titulos-totais">
@@ -265,8 +316,11 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <input type="date" name="data_pagamento_cliente" id="data_pagamento_cliente" class="form-control form-control-sm" value="<?= e($estado['data_pagamento_cliente']) ?>">
                     <select name="conta_pagamento_id" id="conta_pagamento_id" class="form-select form-select-sm mt-2"><?= opcoesContas($pdo, idOuNull($estado['conta_pagamento_id']), 'Sai de qual conta?') ?></select>
                     <div id="bloco-valor-pago">
-                        <label class="form-label small mt-2 mb-0" for="valor_pago_cliente">Valor pago <span class="text-muted">(se pagou diferente)</span></label>
+                        <label class="form-label small mt-2 mb-0" for="valor_pago_cliente" id="rotulo-valor-pago">Valor pago <span class="text-muted">(se pagou diferente)</span></label>
                         <input type="text" name="valor_pago_cliente" id="valor_pago_cliente" class="form-control form-control-sm text-end" data-moeda inputmode="decimal" value="<?= e($estado['valor_pago_cliente']) ?>">
+                        <?php // Pagou uma parte por outra(s) conta(s) (assets/js/operacao.js monta as linhas). ?>
+                        <div id="pagamentos-extra"></div>
+                        <button type="button" class="btn btn-link btn-sm p-0 mt-1" id="btn-pagamento-extra"><i class="bi bi-plus-lg"></i> Pagar parte por outra conta</button>
                         <div id="bloco-resto" class="mt-2 p-2 rounded bg-body-tertiary" style="display: none;">
                             <div class="small fw-semibold mb-1">Faltam <span id="r-resto">R$ 0,00</span>:</div>
                             <div class="form-check">
@@ -298,6 +352,14 @@ require __DIR__ . '/../../includes/layout_header.php';
 
                 <div id="bloco-limite" class="mt-2 small"></div>
 
+                <?php $contasBoletoOp = usuarioTemPermissao('emitir_boleto') ? contasInter($pdo) : []; ?>
+                <?php if ($contasBoletoOp): $boletoPadrao = $estado['registrar_boletos'] ?? (bool) array_filter(array_column($contasBoletoOp, 'inter_boleto_automatico')); ?>
+                <label class="opcao-boletos mt-3">
+                    <input type="checkbox" class="form-check-input" name="registrar_boletos" value="1" <?= $boletoPadrao ? 'checked' : '' ?>>
+                    <span><strong>Registrar os boletos no Inter ao gravar</strong>
+                        <span class="d-block small text-muted">Títulos de tipo boleto que caem em <?= e(implode(' ou ', array_column($contasBoletoOp, 'nome'))) ?>. O pagador precisa de cadastro completo (CPF/CNPJ e endereço).</span></span>
+                </label>
+                <?php endif; ?>
                 <button type="submit" class="btn btn-brand btn-lg w-100 mt-3"><i class="bi bi-check-lg"></i> Gravar operação</button>
                 <div class="form-text text-center">Até gravar, a tela funciona como simulador.</div>
             </div>

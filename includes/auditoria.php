@@ -118,6 +118,13 @@ function descricaoPagamentoClienteAuditoria(PDO $pdo, int $id): string
     $p = pagamentoClienteOperacao($pdo, $o);
     $extra = ($p['imediato'] > 0 && $p['imediato'] < (float) $o['saldo'] ? ' · pago ' . formatMoney($p['imediato']) . ' em ' . formatDate($p['data_imediato']) : '')
         . ($p['desconto'] > 0 ? ' · arredondamento ' . formatMoney($p['desconto']) . ' (não pago ao cliente)' : '');
+    // Pago por mais de uma conta: quanto saiu de cada.
+    $stmt = $pdo->prepare("SELECT c.nome, SUM(m.valor) AS valor FROM movimentacoes m JOIN contas_bancarias c ON c.id = m.conta_id
+        WHERE m.origem = 'operacao' AND m.origem_id = ? AND m.tipo = 'saida' GROUP BY c.id, c.nome");
+    $stmt->execute([$id]);
+    if (count($contas = $stmt->fetchAll()) > 1) {
+        $extra .= ' · saiu de ' . implode(' + ', array_map(fn ($c) => $c['nome'] . ' ' . formatMoney($c['valor']), $contas));
+    }
     return match ($p['situacao']) {
         'pago' => ' · diferença ' . formatMoney($o['saldo']) . ' paga ao cliente em ' . formatDate($p['data']) . $extra,
         'agendado', 'parcial' => ' · ' . formatMoney($p['falta']) . ' ao cliente agendado para ' . formatDate($p['data']) . ' (conta a pagar #' . $p['conta_pagar']['id'] . ')' . $extra,

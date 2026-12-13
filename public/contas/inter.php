@@ -18,14 +18,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($acao === 'salvar') {
             $ativa = isset($_POST['ativa']);
             $segredo = input('client_secret');
-            $antes = ['integracao' => $conta['integracao'], 'inter_ambiente' => $conta['inter_ambiente'], 'inter_client_id' => $conta['inter_client_id'], 'inter_conta_corrente' => $conta['inter_conta_corrente']];
-            $pdo->prepare('UPDATE contas_bancarias SET integracao = ?, inter_ambiente = ?, inter_client_id = ?, inter_conta_corrente = ?, inter_token = NULL' . ($segredo !== '' ? ', inter_client_secret = ?' : '') . ' WHERE id = ?')
-                ->execute(array_merge([$ativa ? 'inter' : 'nenhuma', input('ambiente') === 'sandbox' ? 'sandbox' : 'producao', input('client_id') ?: null, input('conta_corrente') ?: null],
+            $antes = ['integracao' => $conta['integracao'], 'inter_ambiente' => $conta['inter_ambiente'], 'inter_client_id' => $conta['inter_client_id'], 'inter_conta_corrente' => $conta['inter_conta_corrente'], 'inter_boleto_automatico' => $conta['inter_boleto_automatico'] ? 'sim' : 'não'];
+            $pdo->prepare('UPDATE contas_bancarias SET integracao = ?, inter_ambiente = ?, inter_client_id = ?, inter_conta_corrente = ?, inter_boleto_automatico = ?, inter_token = NULL' . ($segredo !== '' ? ', inter_client_secret = ?' : '') . ' WHERE id = ?')
+                ->execute(array_merge([$ativa ? 'inter' : 'nenhuma', input('ambiente') === 'sandbox' ? 'sandbox' : 'producao', input('client_id') ?: null, input('conta_corrente') ?: null, isset($_POST['boleto_automatico']) ? 1 : 0],
                     $segredo !== '' ? [criptografar($segredo)] : [], [$id]));
             salvarCertificadoInter($pdo, $id, $_FILES['certificado'] ?? [], $_FILES['chave'] ?? []);
-            $depois = ['integracao' => $ativa ? 'inter' : 'nenhuma', 'inter_ambiente' => input('ambiente') === 'sandbox' ? 'sandbox' : 'producao', 'inter_client_id' => input('client_id'), 'inter_conta_corrente' => input('conta_corrente')];
+            $depois = ['integracao' => $ativa ? 'inter' : 'nenhuma', 'inter_ambiente' => input('ambiente') === 'sandbox' ? 'sandbox' : 'producao', 'inter_client_id' => input('client_id'), 'inter_conta_corrente' => input('conta_corrente'), 'inter_boleto_automatico' => isset($_POST['boleto_automatico']) ? 'sim' : 'não'];
             $enviados = array_filter(['client secret' => $segredo !== '', 'certificado' => ($_FILES['certificado']['error'] ?? 4) === UPLOAD_ERR_OK, 'chave' => ($_FILES['chave']['error'] ?? 4) === UPLOAD_ERR_OK]);
-            registrarAtividade('contas_bancarias', 'integracao', 'API do Inter da conta ' . $conta['nome'] . ': ' . descreverAlteracoes($antes, $depois, ['integracao' => 'Integração', 'inter_ambiente' => 'Ambiente', 'inter_client_id' => 'Client ID', 'inter_conta_corrente' => 'Conta corrente'])
+            registrarAtividade('contas_bancarias', 'integracao', 'API do Inter da conta ' . $conta['nome'] . ': ' . descreverAlteracoes($antes, $depois, ['integracao' => 'Integração', 'inter_ambiente' => 'Ambiente', 'inter_client_id' => 'Client ID', 'inter_conta_corrente' => 'Conta corrente', 'inter_boleto_automatico' => 'Boleto automático nas operações'])
                 . ($enviados ? ' · novo(s): ' . implode(', ', array_keys($enviados)) : ''));
             flash('success', 'Integração salva.' . (($falta = pendenciasInter(contaBancaria($pdo, $id))) ? ' Ainda falta: ' . implode(', ', $falta) . '.' : ' Agora teste a conexão.'));
         } elseif ($acao === 'testar') {
@@ -78,7 +78,9 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
             <div class="secao-titulo"><i class="bi bi-key"></i> Credenciais</div>
             <p class="small text-muted">No Internet Banking do Inter: <strong>Soluções para sua empresa › Nova integração</strong>, marque a API de <strong>Cobrança (boleto com Pix)</strong> com permissão de leitura e escrita, e baixe a chave (.key) e o certificado (.crt).</p>
             <div class="row g-3">
-                <div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" name="ativa" <?= contaTemInter($conta) ? 'checked' : '' ?>> Emitir boletos pelo Banco Inter nesta conta</label></div>
+                <div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" name="ativa" <?= contaTemInter($conta) ? 'checked' : '' ?>> Emitir boletos pelo Banco Inter nesta conta</label>
+                    <label class="form-check mt-1"><input type="checkbox" class="form-check-input" name="boleto_automatico" <?= $conta['inter_boleto_automatico'] ? 'checked' : '' ?>> Ao gravar uma operação, <strong>registrar sozinho os boletos</strong> dos títulos que caem nesta conta
+                        <span class="form-text d-block mt-0">Só tipos que registram boleto (Cadastros › Tipos de recebimento) e com o cadastro do pagador completo. Dá para desmarcar na hora, na tela da operação.</span></label></div>
                 <div class="col-md-4"><label class="form-label">Ambiente</label>
                     <select name="ambiente" class="form-select"><option value="producao" <?= $conta['inter_ambiente'] === 'producao' ? 'selected' : '' ?>>Produção</option><option value="sandbox" <?= $conta['inter_ambiente'] === 'sandbox' ? 'selected' : '' ?>>Sandbox (teste)</option></select></div>
                 <div class="col-md-8"><label class="form-label">Client ID</label><input type="text" name="client_id" class="form-control" value="<?= e($conta['inter_client_id']) ?>"></div>

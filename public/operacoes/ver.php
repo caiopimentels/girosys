@@ -94,6 +94,14 @@ $stmt->execute([$id]);
 $sobra = $stmt->fetch();
 
 $pagCliente = pagamentoClienteOperacao($pdo, $op);
+// De quais contas saiu o pagamento ao cliente (pode ter sido dividido).
+$stmt = $pdo->prepare("SELECT c.nome, SUM(m.valor) AS valor FROM movimentacoes m JOIN contas_bancarias c ON c.id = m.conta_id
+    WHERE m.origem = 'operacao' AND m.origem_id = ? AND m.tipo = 'saida' GROUP BY c.id, c.nome ORDER BY MIN(m.id)");
+$stmt->execute([$id]);
+$contasPagamento = $stmt->fetchAll();
+$textoContasPagamento = count($contasPagamento) > 1
+    ? implode(' + ', array_map(fn ($c) => $c['nome'] . ' (' . formatMoney($c['valor']) . ')', $contasPagamento))
+    : ($contasPagamento[0]['nome'] ?? $op['conta_pagamento_nome']);
 
 $recebido = array_sum(array_map(fn ($t) => $t['status'] === 'recebido' ? (float) $t['valor_recebido'] : 0, $titulos));
 $podeExcluir = !array_filter(array_filter([...$titulos, $residual]), fn ($t) => $t['status'] === 'recebido' || $t['status'] === 'devolvido' || $t['vezes_devolvido'] > 0);
@@ -312,7 +320,7 @@ require __DIR__ . '/../../includes/layout_header.php';
         <div class="kpi-rotulo"><?= $op['saldo'] < 0 ? 'Cliente continua devendo' : 'Diferença ao cliente' ?></div>
         <div class="kpi-valor <?= $op['saldo'] < 0 ? 'valor-negativo' : '' ?>"><?= formatMoney(abs($op['saldo'])) ?></div>
         <div class="small text-muted">
-            <?php if ($pagCliente['imediato'] > 0): ?><div><span class="badge text-bg-success">Pago</span> <?= formatMoney($pagCliente['imediato']) ?> em <?= formatDate($pagCliente['data_imediato']) ?> de <?= e($op['conta_pagamento_nome']) ?></div><?php endif; ?>
+            <?php if ($pagCliente['imediato'] > 0): ?><div><span class="badge text-bg-success">Pago</span> <?= formatMoney($pagCliente['imediato']) ?> em <?= formatDate($pagCliente['data_imediato']) ?> de <?= e($textoContasPagamento) ?></div><?php endif; ?>
             <?php if ($pagCliente['desconto'] > 0): ?><div>Arredondamento <?= formatMoney($pagCliente['desconto']) ?> (ficou para você)</div><?php endif; ?>
             <?php if ($cp = $pagCliente['conta_pagar']): ?>
                 <div><?php if ($cp['status'] === 'pago'): ?><span class="badge text-bg-success">Pago</span> <?= formatMoney($cp['valor_pago']) ?> em <?= formatDate($cp['data_pagamento']) ?> · <a href="/pagar/baixar.php?id=<?= (int) $cp['id'] ?>">conta a pagar #<?= (int) $cp['id'] ?></a>

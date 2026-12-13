@@ -54,19 +54,23 @@
         const tb = document.createElement('div');
         tb.className = 'titulo sem-calculo';
         tb.innerHTML = `
-            <div class="titulo-principal">
+            <div class="titulo-topo">
+                <input type="checkbox" class="form-check-input titulo-sel" aria-label="Selecionar este título">
                 <span class="titulo-num"></span>
-                <select class="form-select" name="titulos[${i}][tipo]" data-campo="tipo" aria-label="Tipo">${Object.entries(tipos).map(([k, v]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${v}</option>`).join('')}</select>
-                <input type="date" class="form-control" name="titulos[${i}][vencimento]" data-campo="vencimento" aria-label="Vencimento" value="${escapar(t.vencimento)}">
-                <input type="text" class="form-control text-end fw-semibold" name="titulos[${i}][valor]" data-campo="valor" data-moeda inputmode="decimal" aria-label="Valor" placeholder="R$ 0,00" value="${t.valor ? Moeda.formatar(t.valor) : ''}">
-                <button type="button" class="titulo-pagador" data-acao="abrir" title="Pagador, CPF, banco, nº e conta"><span class="titulo-resumo"></span><i class="bi bi-chevron-down chevron"></i></button>
-                <div class="titulo-calc">
-                    <div class="fw-semibold" data-saida="liquido">—</div>
-                    <div class="titulo-calc-sub"><span data-saida="dias">-</span> dias · juros <span data-saida="juros">-</span></div>
-                </div>
+                <button type="button" class="titulo-pagador" data-acao="abrir" title="Clique para editar pagador, CPF, banco, nº e conta"><span class="titulo-resumo"></span><i class="bi bi-pencil chevron"></i></button>
                 <div class="titulo-acoes">
                     <button type="button" class="btn-icone" data-acao="duplicar" title="Repetir com vencimento +30 dias"><i class="bi bi-copy"></i></button>
                     <button type="button" class="btn-icone perigo" data-acao="remover" title="Remover"><i class="bi bi-trash3"></i></button>
+                </div>
+            </div>
+            <div class="titulo-principal">
+                <label class="mini-campo"><span>Tipo</span><select class="form-select" name="titulos[${i}][tipo]" data-campo="tipo">${Object.entries(tipos).map(([k, v]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+                <label class="mini-campo"><span>Vencimento</span><input type="date" class="form-control" name="titulos[${i}][vencimento]" data-campo="vencimento" value="${escapar(t.vencimento)}"></label>
+                <label class="mini-campo"><span>Valor</span><input type="text" class="form-control text-end fw-semibold" name="titulos[${i}][valor]" data-campo="valor" data-moeda inputmode="decimal" placeholder="R$ 0,00" value="${t.valor ? Moeda.formatar(t.valor) : ''}"></label>
+                <div class="titulo-calc">
+                    <div class="titulo-calc-rotulo">Líquido</div>
+                    <div class="fw-semibold" data-saida="liquido">—</div>
+                    <div class="titulo-calc-sub"><span data-saida="dias">-</span> dias · juros <span data-saida="juros">-</span></div>
                 </div>
             </div>
             <div class="titulo-detalhes d-none">
@@ -101,8 +105,9 @@
         const sel = campo(tb, 'conta_destino_id');
         const conta = sel.value ? sel.options[sel.selectedIndex].text : '';
         const badge = tb.dataset.badge || '';
-        const html = `<span class="titulo-pagador-nome">${emitente ? escapar(emitente) + ' ' + badge : '<span class="text-muted">Próprio cliente</span>'}</span>`
-            + `<span class="titulo-pagador-conta">${conta ? escapar(conta) : 'sem conta definida'}</span>`;
+        const html = `<span class="titulo-pagador-nome">${emitente ? escapar(emitente) : '<span class="text-muted">Pagador: próprio cliente</span>'}</span>`
+            + (emitente && badge ? `<span class="titulo-pagador-badge">${badge}</span>` : '')
+            + `<span class="titulo-pagador-conta"><i class="bi bi-bank"></i> ${conta ? escapar(conta) : 'sem conta definida'}</span>`;
         // Só redesenha se mudou: trocar o conteúdo no meio de um clique (o
         // "change" do valor dispara no mousedown) faz o Chrome perder o clique.
         const celula = $('.titulo-resumo', tb);
@@ -115,7 +120,7 @@
         const botao = ev.target.closest('[data-acao]');
         if (botao) {
             if (botao.dataset.acao === 'abrir') abrirDetalhes(tb);
-            else if (botao.dataset.acao === 'remover') { tb.remove(); if (!titulos().length) adicionarTitulo(); recalcular(); }
+            else if (botao.dataset.acao === 'remover') { tb.remove(); if (!titulos().length) adicionarTitulo(); recalcular(); atualizarLote(); }
             else {
                 const dados = {};
                 tb.querySelectorAll('[data-campo]').forEach((c) => (dados[c.dataset.campo] = c.value));
@@ -127,7 +132,7 @@
             return;
         }
         // Clique na linha principal (fora dos campos) abre/fecha os detalhes.
-        if (ev.target.closest('.titulo-principal') && !ev.target.closest('input, select, .input-group')) abrirDetalhes(tb);
+        if (ev.target.closest('.titulo-principal, .titulo-topo') && !ev.target.closest('input, select, label, .input-group')) abrirDetalhes(tb);
     });
 
     tabelaTitulos.addEventListener('input', recalcular);
@@ -356,12 +361,19 @@
         $('#conta_pagamento_id').options[0].textContent = agendado ? 'Sai de qual conta? (opcional)' : 'Sai de qual conta?';
         // Pago a menor (ex.: 4.027,05 → 4.000,00): o que falta é arredondamento ou fica devendo.
         $('#bloco-valor-pago').style.display = agendado ? 'none' : '';
-        $('#valor_pago_cliente').placeholder = reais(Math.max(0, saldo));
+        // Outras contas pagam uma parte; a principal, sem valor, paga o restante.
+        const extras = arred([...document.querySelectorAll('#pagamentos-extra [data-extra-valor]')].reduce((t, c) => t + Moeda.ler(c.value), 0));
+        const temExtras = !!document.querySelector('#pagamentos-extra .pagamento-extra');
+        // Agendado ou sem nada a pagar: as outras contas não valem (nem bloqueiam o envio).
+        document.querySelectorAll('#pagamentos-extra select, #pagamentos-extra input').forEach((c) => (c.disabled = agendado || saldo <= 0));
+        $('#rotulo-valor-pago').innerHTML = temExtras ? 'Valor desta conta <span class="text-muted">(vazio = o que falta)</span>' : 'Valor pago <span class="text-muted">(se pagou diferente)</span>';
+        $('#valor_pago_cliente').placeholder = reais(Math.max(0, arred(saldo - extras)));
         const pagoDigitado = Moeda.ler($('#valor_pago_cliente').value);
-        const resto = !agendado && pagoDigitado > 0 ? arred(saldo - pagoDigitado) : 0;
+        const totalPago = arred((pagoDigitado > 0 ? pagoDigitado : Math.max(0, saldo - extras)) + extras);
+        const resto = !agendado && pagoDigitado > 0 ? arred(saldo - pagoDigitado - extras) : 0;
         $('#bloco-resto').style.display = resto > 0 ? '' : 'none';
         $('#r-resto').textContent = reais(resto);
-        $('#valor_pago_cliente').classList.toggle('is-invalid', !agendado && pagoDigitado > saldo + 0.004);
+        $('#valor_pago_cliente').classList.toggle('is-invalid', !agendado && (totalPago > saldo + 0.004 || (temExtras && pagoDigitado <= 0 && extras >= saldo - 0.004)));
         $('#vencimento_resto_cliente').required = resto > 0 && $('#resto-agendar').checked;
         $('#vencimento_resto_cliente').disabled = !(resto > 0 && $('#resto-agendar').checked);
         $('#bloco-residual').style.display = saldo < 0 ? '' : 'none';
@@ -382,8 +394,71 @@
     }
     document.querySelectorAll('[name="pagamento_cliente"], [name="resto_cliente"]').forEach((r) => r.addEventListener('change', recalcular));
     $('#valor_pago_cliente').addEventListener('input', recalcular);
+
+    // Pagamento ao cliente dividido em mais de uma conta.
+    let seqExtra = 0;
+    function adicionarPagamentoExtra(x = {}) {
+        const i = seqExtra++;
+        const linha = document.createElement('div');
+        linha.className = 'pagamento-extra';
+        linha.innerHTML = `<select class="form-select form-select-sm" name="pagamentos_extra[${i}][conta_id]" required>${'<option value="">Outra conta...</option>' + contas.map((c) => `<option value="${c.id}" ${String(c.id) === String(x.conta_id ?? '') ? 'selected' : ''}>${escapar(c.nome)}</option>`).join('')}</select>
+            <input type="text" class="form-control form-control-sm text-end" name="pagamentos_extra[${i}][valor]" data-extra-valor data-moeda inputmode="decimal" placeholder="R$ 0,00" required value="${x.valor ? Moeda.formatar(x.valor) : ''}">
+            <button type="button" class="btn-icone perigo" title="Tirar"><i class="bi bi-x-lg"></i></button>`;
+        $('button', linha).addEventListener('click', () => { linha.remove(); recalcular(); });
+        $('input', linha).addEventListener('input', recalcular);
+        $('#pagamentos-extra').appendChild(linha);
+        recalcular();
+        return linha;
+    }
+    $('#btn-pagamento-extra').addEventListener('click', () => $('select', adicionarPagamentoExtra()).focus());
+    (estado.pagamentos_extra || []).forEach(adicionarPagamentoExtra);
+
     document.querySelectorAll('[name="residual_modo"]').forEach((r) => r.addEventListener('change', recalcular));
     $('#btn-add-titulo').addEventListener('click', () => campo(adicionarTitulo(), 'vencimento').focus());
+
+    // Conta padrão trocada: vale também para os títulos já lançados sem conta.
+    $('#conta_padrao_id').addEventListener('change', () => {
+        if (!$('#conta_padrao_id').value) return;
+        titulos().forEach((tb) => {
+            if (!campo(tb, 'conta_destino_id').value) { campo(tb, 'conta_destino_id').value = $('#conta_padrao_id').value; atualizarResumoTitulo(tb); }
+        });
+    });
+
+    // ---------------- Vários títulos de uma vez ----------------
+    // Marque os cartões e troque pagador, conta ou tipo de todos juntos.
+    const lote = $('#lote-titulos');
+    const selecionados = () => titulos().filter((tb) => $('.titulo-sel', tb).checked);
+    function atualizarLote() {
+        const n = selecionados().length;
+        lote.hidden = n === 0;
+        $('#lote-qtd').textContent = n;
+        titulos().forEach((tb) => tb.classList.toggle('selecionado', $('.titulo-sel', tb).checked));
+        const todos = $('#selecionar-titulos');
+        todos.checked = n > 0 && n === titulos().length;
+        todos.indeterminate = n > 0 && n < titulos().length;
+    }
+    tabelaTitulos.addEventListener('change', (ev) => { if (ev.target.classList.contains('titulo-sel')) atualizarLote(); });
+    $('#selecionar-titulos').addEventListener('change', (ev) => { titulos().forEach((tb) => ($('.titulo-sel', tb).checked = ev.target.checked)); atualizarLote(); });
+    function aplicarLote(fn) {
+        selecionados().forEach((tb) => { fn(tb); atualizarResumoTitulo(tb); });
+        recalcular();
+    }
+    $('#lote-aplicar-pagador').addEventListener('click', () => {
+        const nome = $('#lote-pagador').value.trim();
+        const doc = $('#lote-documento').value.trim();
+        aplicarLote((tb) => { campo(tb, 'emitente_nome').value = nome; campo(tb, 'emitente_documento').value = doc; consultarEmitente(tb); });
+        $('#lote-pagador').value = ''; $('#lote-documento').value = '';
+    });
+    $('#lote-conta').addEventListener('change', (ev) => { if (ev.target.value !== '') aplicarLote((tb) => (campo(tb, 'conta_destino_id').value = ev.target.value === 'nenhuma' ? '' : ev.target.value)); ev.target.value = ''; });
+    $('#lote-tipo').addEventListener('change', (ev) => { if (ev.target.value) aplicarLote((tb) => (campo(tb, 'tipo').value = ev.target.value)); ev.target.value = ''; });
+    $('#lote-remover').addEventListener('click', () => {
+        const n = selecionados().length;
+        if (!confirm('Remover ' + n + ' título(s)?')) return;
+        selecionados().forEach((tb) => tb.remove());
+        if (!titulos().length) adicionarTitulo();
+        recalcular(); atualizarLote();
+    });
+    $('#lote-limpar').addEventListener('click', () => { titulos().forEach((tb) => ($('.titulo-sel', tb).checked = false)); atualizarLote(); });
 
     // ---------------- Lançar parcelas ----------------
     // Condição "3x" (mensal a partir do 1º vencimento) ou "30 60 90" (dias

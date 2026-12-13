@@ -593,7 +593,7 @@ function buscarCobrancasInter(PDO $pdo, array $conta, string $de, string $ate, ?
 }
 
 /** Liga ao título uma cobrança que já existe no Inter e atualiza a situação (dá baixa, se já paga). */
-function ligarCobrancaAoTitulo(PDO $pdo, array $titulo, array $conta, array $cobranca): string
+function ligarCobrancaAoTitulo(PDO $pdo, array $titulo, array $conta, array $cobranca, bool $consultar = true): string
 {
     if (!in_array($titulo['status'], ['pendente', 'devolvido'], true)) {
         throw new InvalidArgumentException('O título #' . $titulo['id'] . ' não está em aberto.');
@@ -607,6 +607,11 @@ function ligarCobrancaAoTitulo(PDO $pdo, array $titulo, array $conta, array $cob
                    boleto_linha_digitavel = ?, boleto_codigo_barras = ?, boleto_pix = ?, conta_destino_id = ? WHERE id = ?')
         ->execute([$conta['id'], $cobranca['codigo'], $cobranca['situacao'] ?: null, $cobranca['emissao'] ? $cobranca['emissao'] . ' 00:00:00' : date('Y-m-d H:i:s'),
             $cobranca['nosso_numero'] ?: null, $cobranca['linha'] ?? null, $cobranca['barras'] ?? null, $cobranca['pix'] ?? null, $conta['id'], $titulo['id']]);
+    // Em lote, os dados acabaram de vir da busca no Inter: só consulta de novo
+    // o que já foi pago (a consulta é que dá a baixa no título).
+    if (!$consultar && in_array($cobranca['situacao'] ?? '', ['A_RECEBER', 'ATRASADO', 'EM_ABERTO'], true)) {
+        return $cobranca['situacao'];
+    }
     try {
         return consultarBoletoInter($pdo, (int) $titulo['id']);
     } catch (Throwable $e) {
@@ -670,8 +675,15 @@ function vincularBoletoInter(PDO $pdo, array $titulo, array $conta, string $nume
 function sugerirVinculosInter(PDO $pdo, array $conta, string $de, string $ate): array
 {
     $cobrancas = buscarCobrancasInter($pdo, $conta, $de, $ate);
-    $conhecidos = $pdo->query('SELECT boleto_codigo FROM contas_receber WHERE boleto_codigo IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN);
-    $cobrancas = array_values(array_filter($cobrancas, fn ($c) => !in_array($c['codigo'], $conhecidos, true) && !in_array($c['situacao'], ['CANCELADO', 'EXPIRADO'], true)));
+    $conhecidos = array_flip($pdo->query('SELECT boleto_codigo FROM contas_receber WHERE boleto_codigo IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN));
+    // Nosso número anotado num título que já não está em aberto (recebido,
+    // renegociado...): esse boleto já foi tratado, não precisa aparecer.
+    $tratados = array_flip(array_map(fn ($n) => ltrim(apenasDigitos((string) $n), '0'), $pdo->query(
+        "SELECT boleto_nosso_numero FROM contas_receber WHERE boleto_nosso_numero IS NOT NULL AND status NOT IN ('pendente', 'devolvido')"
+    )->fetchAll(PDO::FETCH_COLUMN)));
+    $cobrancas = array_values(array_filter($cobrancas, fn ($c) => !isset($conhecidos[$c['codigo']])
+        && !in_array($c['situacao'], ['CANCELADO', 'EXPIRADO'], true)
+        && !($c['nosso_numero'] && isset($tratados[ltrim($c['nosso_numero'], '0')]))));
 
     $stmt = $pdo->prepare("SELECT r.id, r.valor, r.data_vencimento, r.descricao, r.numero_titulo, r.boleto_nosso_numero, e.nome AS pagador_nome, e.documento AS pagador_documento
         FROM contas_receber r LEFT JOIN pessoas e ON e.id = r.emitente_id
@@ -679,44 +691,107 @@ function sugerirVinculosInter(PDO $pdo, array $conta, string $de, string $ate): 
           AND r.data_vencimento BETWEEN ? AND ? ORDER BY r.data_vencimento, r.id");
     $stmt->execute([date('Y-m-d', strtotime($de . ' -45 days')), date('Y-m-d', strtotime($ate . ' +45 days'))]);
     $titulos = $stmt->fetchAll();
-    $normal = fn ($n) => mb_strtolower(trim(preg_replace('/\s+/', ' ', iconv('UTF-8', 'ASCII//TRANSLIT', (string) $n))));
+    $normal = fn ($n) => mb_strtolower(trim(preg_replace('/[^a-z0-9 ]+/i', '', preg_replace('/\s+/', ' ', (string) iconv('UTF-8', 'ASCII//TRANSLIT', (string) $n)))));
+    // Nome sem números (o Inter às vezes põe o CPF/CNPJ no nome: "04.825.418 MARLENE ...").
+    $palavras = fn ($n) => array_values(array_filter(explode(' ', preg_replace('/\d+/', '', $normal($n)))));
+
+    // Quanto um título "parece" o boleto: [pontos, motivos, bate pelo nosso número?].
+    $comparar = function (array $c, array $t) use ($normal, $palavras): array {
+        $pontos = 0;
+        $motivos = [];
+        $numeroTitulo = $t['boleto_nosso_numero'] ?: $t['numero_titulo'];
+        $peloNumero = $numeroTitulo && $c['nosso_numero'] && ltrim(apenasDigitos($numeroTitulo), '0') === ltrim($c['nosso_numero'], '0');
+        if ($peloNumero) {
+            $pontos += 20;
+            $motivos[] = 'nosso número';
+        }
+        $difValor = abs((float) $t['valor'] - $c['valor']);
+        $ptValor = $difValor < 0.005 ? 3 : ($difValor <= max(1.0, $c['valor'] * 0.005) ? 2 : 0);
+        $difDias = abs((int) round((strtotime($t['data_vencimento']) - strtotime($c['vencimento'])) / 86400));
+        $ptVenc = $difDias === 0 ? 3 : ($difDias <= 5 ? 1 : 0);
+        $ptPagador = 0;
+        if ($c['pagador_documento'] && $t['pagador_documento'] === $c['pagador_documento']) {
+            $ptPagador = 4;
+        } elseif ($c['pagador_nome'] && $t['pagador_nome']) {
+            [$a, $b] = [$palavras($c['pagador_nome']), $palavras($t['pagador_nome'])];
+            $ptPagador = $a && $a === $b ? 3 : (count(array_intersect(array_slice($a, 0, 2), array_slice($b, 0, 2))) === 2 ? 2 : (($a[0] ?? '') !== '' && ($a[0] ?? '') === ($b[0] ?? '') ? 1 : 0));
+        }
+        $pontos += $ptValor + $ptVenc + $ptPagador;
+        if ($ptValor) { $motivos[] = $ptValor === 3 ? 'valor' : 'valor quase igual'; }
+        if ($ptVenc) { $motivos[] = $ptVenc === 3 ? 'vencimento' : 'vencimento perto'; }
+        if ($ptPagador) { $motivos[] = 'pagador'; }
+        // Sugestão: nosso número, ou valor + vencimento + pagador.
+        $sugere = $peloNumero || ($ptValor && $ptVenc && $ptPagador >= 2 && $pontos >= 7);
+        return [$pontos, $motivos, $peloNumero, $sugere];
+    };
+
     $usados = [];
     foreach ($cobrancas as &$c) {
-        $melhor = null;
-        $pontosMelhor = 0;
+        $candidatos = [];
         foreach ($titulos as $t) {
-            if (isset($usados[$t['id']])) {
-                continue;
-            }
-            $pontos = 0;
-            $numeroTitulo = $t['boleto_nosso_numero'] ?: $t['numero_titulo'];
-            if ($numeroTitulo && $c['nosso_numero'] && ltrim(apenasDigitos($numeroTitulo), '0') === ltrim($c['nosso_numero'], '0')) {
-                $pontos += 10; // o nosso número já estava anotado no título
-            }
-            if (abs((float) $t['valor'] - $c['valor']) < 0.005) {
-                $pontos += 3;
-            }
-            if ($t['data_vencimento'] === $c['vencimento']) {
-                $pontos += 3;
-            }
-            if ($c['pagador_documento'] && $t['pagador_documento'] === $c['pagador_documento']) {
-                $pontos += 4;
-            } elseif ($c['pagador_nome'] && $normal($t['pagador_nome']) === $normal($c['pagador_nome'])) {
-                $pontos += 3;
-            }
-            // Precisa de valor + vencimento + pagador, ou do nosso número.
-            if ($pontos >= 9 && $pontos > $pontosMelhor) {
-                $melhor = $t;
-                $pontosMelhor = $pontos;
+            [$pontos, $motivos, $peloNumero, $sugere] = $comparar($c, $t);
+            if ($pontos > 0) {
+                $candidatos[] = ['titulo' => $t, 'pontos' => $pontos, 'motivos' => $motivos, 'pelo_numero' => $peloNumero, 'sugere' => $sugere,
+                    'dias' => abs((int) round((strtotime($t['data_vencimento']) - strtotime($c['vencimento'])) / 86400))];
             }
         }
-        $c['sugestao'] = $melhor;
-        if ($melhor) {
-            $usados[$melhor['id']] = true;
+        // Mais parecidos primeiro; empate: vencimento mais perto.
+        usort($candidatos, fn ($x, $y) => [$y['pontos'], $x['dias']] <=> [$x['pontos'], $y['dias']]);
+        $c['candidatos'] = array_slice($candidatos, 0, 8);
+        $c['sugestao'] = null;
+        $c['pelo_numero'] = false;
+        foreach ($candidatos as $cand) {
+            if ($cand['sugere'] && !isset($usados[$cand['titulo']['id']])) {
+                $c['sugestao'] = $cand['titulo'];
+                $c['pelo_numero'] = $cand['pelo_numero'];
+                $usados[$cand['titulo']['id']] = true;
+                break;
+            }
         }
     }
     unset($c);
     return [$cobrancas, $titulos];
+}
+
+/**
+ * Liga sem perguntar os boletos cujo nosso número já está anotado num título
+ * em aberto (ex.: preenchido pela planilha): é o mesmo boleto, sem dúvida.
+ * Usa os dados que a busca já trouxe do Inter (sem nova chamada por boleto).
+ * Devolve [ligados, cobranças que sobraram para conferir].
+ */
+function ligarPeloNossoNumeroInter(PDO $pdo, array $conta, array $cobrancas): array
+{
+    $ligados = [];
+    $sobram = [];
+    $upd = $pdo->prepare('UPDATE contas_receber SET boleto_conta_id = ?, boleto_codigo = ?, boleto_situacao = ?, boleto_emitido_em = ?, boleto_nosso_numero = ?,
+            boleto_linha_digitavel = COALESCE(?, boleto_linha_digitavel), boleto_codigo_barras = COALESCE(?, boleto_codigo_barras), boleto_pix = COALESCE(?, boleto_pix), conta_destino_id = ?
+        WHERE id = ? AND boleto_codigo IS NULL AND status IN (\'pendente\', \'devolvido\')');
+    foreach ($cobrancas as $c) {
+        if (!$c['pelo_numero'] || !$c['sugestao']) {
+            $sobram[] = $c;
+            continue;
+        }
+        $upd->execute([$conta['id'], $c['codigo'], $c['situacao'] ?: null, $c['emissao'] ? $c['emissao'] . ' 00:00:00' : date('Y-m-d H:i:s'), $c['nosso_numero'] ?: null,
+            $c['linha'] ?? null, $c['barras'] ?? null, $c['pix'] ?? null, $conta['id'], $c['sugestao']['id']]);
+        if ($upd->rowCount()) {
+            $ligados[] = '#' . $c['sugestao']['id'] . ' ' . ($c['sugestao']['pagador_nome'] ?? '') . ' nº ' . $c['nosso_numero'];
+            // Já pago no Inter: a consulta dá a baixa no título, como no webhook.
+            if (!in_array($c['situacao'], ['A_RECEBER', 'ATRASADO', 'EM_ABERTO', ''], true)) {
+                try {
+                    interContextoTitulo((int) $c['sugestao']['id'], true);
+                    consultarBoletoInter($pdo, (int) $c['sugestao']['id']);
+                } catch (Throwable $e) {
+                    // Fica ligado; a próxima conferência tenta de novo.
+                }
+            }
+        } else {
+            $sobram[] = $c;
+        }
+    }
+    if ($ligados) {
+        registrarAtividade('boletos', 'vinculo_boleto', count($ligados) . ' boleto(s) do ' . $conta['nome'] . ' ligados pelo nosso número: ' . implode('; ', $ligados));
+    }
+    return [$ligados, $sobram];
 }
 
 /**
