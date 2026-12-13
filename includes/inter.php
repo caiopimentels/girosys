@@ -1,23 +1,11 @@
 <?php
 
-// Banco Inter — API de Cobrança v3 (boleto com Pix) e webhook de pagamento.
-// Autenticação: OAuth2 client_credentials com certificado do Inter (mTLS):
-// o .crt e o .key gerados em Internet Banking › Soluções para sua empresa ›
-// Nova integração ficam em storage/inter/<conta>/, fora do public/.
-// Documentação: https://developers.inter.co/references/cobranca-bolepix
-
-const INTER_ESCOPOS = 'boleto-cobranca.read boleto-cobranca.write';
-
-/** Endereço base da API (INTER_URL_BASE no config.php sobrepõe — só para testes). */
-function interUrlBase(array $conta): string
-{
-    if (defined('INTER_URL_BASE') && INTER_URL_BASE) {
-        return rtrim(INTER_URL_BASE, '/');
-    }
-    return $conta['inter_ambiente'] === 'sandbox'
-        ? 'https://cdpj-sandbox.partners.uatinter.co'
-        : 'https://cdpj.partners.bancointer.com.br';
-}
+// Banco Inter — a parte DESTE sistema: credenciais e certificado da conta,
+// cache do token, auditoria (banco_chamadas) e o que acontece com os títulos
+// (emitir, baixar, ligar boletos emitidos fora). A conversa com o banco
+// (endereços, formato dos pedidos, leitura das respostas) fica na pasta
+// integracao_bancaria/bancos/inter, ligada em includes/integracao_bancaria.php.
+// O .crt e o .key da integração ficam em storage/inter/<conta>/, fora do public/.
 
 function contaTemInter(array $conta): bool
 {
@@ -30,6 +18,9 @@ function pendenciasInter(array $conta): array
     $falta = [];
     if (!contaTemInter($conta)) {
         return ['integração com o Inter não está ativada nesta conta'];
+    }
+    if ($problema = problemaIntegracaoBancaria()) {
+        return [$problema];
     }
     if (empty($conta['inter_client_id'])) {
         $falta[] = 'Client ID';
@@ -105,21 +96,6 @@ function interContextoTitulo(?int $tituloId = null, bool $definir = false): ?int
     return $atual;
 }
 
-/** Nome da operação para a auditoria do banco, pelo método e caminho. */
-function interOperacaoChamada(string $metodo, string $caminho): string
-{
-    return match (true) {
-        str_contains($caminho, '/oauth/') => 'token',
-        str_ends_with($caminho, '/webhook') => match ($metodo) { 'PUT' => 'registrar_webhook', 'DELETE' => 'excluir_webhook', default => 'consultar_webhook' },
-        str_contains($caminho, '/webhook/callbacks') => 'reenviar_webhook',
-        str_contains($caminho, '/cobrancas?') => 'listar_boletos',
-        str_ends_with($caminho, '/pdf') => 'pdf_boleto',
-        str_ends_with($caminho, '/cancelar') => 'cancelar_boleto',
-        $metodo === 'POST' => 'emitir_boleto',
-        default => 'consultar_boleto',
-    };
-}
-
 function rotulosOperacaoBanco(): array
 {
     return [
@@ -137,95 +113,25 @@ function rotulosOperacaoBanco(): array
 }
 
 /**
- * Guarda a chamada na auditoria do banco (banco_chamadas). Segredos saem
- * mascarados e o PDF não é guardado. Nunca derruba a chamada.
+ * Guarda a chamada na auditoria do banco (banco_chamadas). A integração já
+ * manda sem segredo (client_secret, token e PDF mascarados). Nunca derruba a chamada.
  */
-function registrarChamadaBanco(array $conta, string $metodo, string $caminho, $corpo, int $status, $resposta, ?string $erro, int $duracaoMs): void
+function registrarChamadaBanco(int $contaId, string $operacao, string $metodo, string $url, $requisicao, ?int $status, $resposta, string $mensagem, int $duracaoMs): void
 {
     try {
-        $operacao = interOperacaoChamada($metodo, $caminho);
-        if (is_array($corpo) && isset($corpo['client_secret'])) {
-            $corpo['client_secret'] = '••••••';
-        }
-        if (is_array($resposta) && isset($resposta['access_token'])) {
-            $resposta['access_token'] = '••••••';
-        }
-        if (is_array($resposta) && isset($resposta['pdf'])) {
-            $resposta['pdf'] = '[PDF em base64, ' . strlen((string) $resposta['pdf']) . ' caracteres — não guardado]';
-        }
         $texto = fn ($v) => $v === null ? null : mb_substr(is_string($v) ? $v : json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT), 0, 60000);
-        $sucesso = $erro === null && $status >= 200 && $status < 300;
-        $mensagem = $erro ?? ($sucesso ? null : interMensagemErro($status, $resposta));
+        $sucesso = $status !== null && $status >= 200 && $status < 300;
         getDB()->prepare(
             'INSERT INTO banco_chamadas (conta_bancaria_id, operacao, conta_receber_id, usuario_id, origem, metodo, url, status_http, sucesso, requisicao, resposta, mensagem, duracao_ms)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )->execute([
-            $conta['id'] ?? null, $operacao, interContextoTitulo(), usuarioAtualId(), usuarioAtualId() ? 'sistema' : 'automatico',
-            $metodo, mb_substr(interUrlBase($conta) . $caminho, 0, 255), $status ?: null, $sucesso ? 1 : 0,
-            $texto($corpo), $texto($resposta), $mensagem !== null ? mb_substr($mensagem, 0, 255) : null, $duracaoMs,
+            $contaId, $operacao, interContextoTitulo(), usuarioAtualId(), usuarioAtualId() ? 'sistema' : 'automatico',
+            $metodo, mb_substr($url, 0, 255), $status ?: null, $sucesso ? 1 : 0,
+            $texto($requisicao), $texto($resposta), $mensagem !== '' ? mb_substr($mensagem, 0, 255) : null, $duracaoMs,
         ]);
     } catch (Throwable $e) {
         error_log('Falha ao registrar chamada ao banco: ' . $e->getMessage());
     }
-}
-
-/**
- * Chamada HTTP à API com o certificado da conta. Devolve [status, corpo decodificado].
- * $form = true manda application/x-www-form-urlencoded (só o token).
- * Toda chamada fica na auditoria do banco.
- */
-function interHttp(array $conta, string $metodo, string $caminho, $corpo = null, ?string $token = null, bool $form = false): array
-{
-    $ch = curl_init(interUrlBase($conta) . $caminho);
-    $headers = ['Accept: application/json'];
-    if ($token) {
-        $headers[] = 'Authorization: Bearer ' . $token;
-    }
-    if (!empty($conta['inter_conta_corrente'])) {
-        $headers[] = 'x-conta-corrente: ' . preg_replace('/\D/', '', $conta['inter_conta_corrente']);
-    }
-    if ($corpo !== null) {
-        $headers[] = 'Content-Type: ' . ($form ? 'application/x-www-form-urlencoded' : 'application/json');
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $form ? http_build_query($corpo) : json_encode($corpo, JSON_UNESCAPED_UNICODE));
-    }
-    curl_setopt_array($ch, [
-        CURLOPT_CUSTOMREQUEST => $metodo,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER => $headers,
-        CURLOPT_TIMEOUT => 30,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_SSLCERT => $conta['inter_certificado'],
-        CURLOPT_SSLKEY => $conta['inter_chave'],
-    ]);
-    $inicio = microtime(true);
-    $resposta = curl_exec($ch);
-    $duracao = (int) round((microtime(true) - $inicio) * 1000);
-    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $erroCurl = curl_error($ch);
-    curl_close($ch);
-    if ($resposta === false) {
-        $erro = 'Sem resposta do Banco Inter: ' . $erroCurl;
-        registrarChamadaBanco($conta, $metodo, $caminho, $corpo, $status, null, $erro, $duracao);
-        throw new RuntimeException($erro);
-    }
-    $decodificada = json_decode((string) $resposta, true) ?? $resposta;
-    registrarChamadaBanco($conta, $metodo, $caminho, $corpo, $status, $decodificada, null, $duracao);
-    return [$status, $decodificada];
-}
-
-/** Mensagem legível de um erro da API ("title", "detail", "violacoes"...). */
-function interMensagemErro(int $status, $corpo): string
-{
-    if (is_array($corpo)) {
-        $partes = array_filter([$corpo['title'] ?? null, $corpo['detail'] ?? null, $corpo['message'] ?? null, $corpo['error_description'] ?? null]);
-        foreach ((array) ($corpo['violacoes'] ?? []) as $v) {
-            $partes[] = trim(($v['propriedade'] ?? '') . ': ' . ($v['razao'] ?? ''), ': ');
-        }
-        if ($partes) {
-            return 'Inter (' . $status . '): ' . implode(' · ', $partes);
-        }
-    }
-    return 'Inter respondeu ' . $status . (is_string($corpo) && $corpo !== '' ? ': ' . mb_substr(strip_tags($corpo), 0, 200) : '');
 }
 
 /** Access token (guardado criptografado até perto de vencer). */
@@ -240,32 +146,30 @@ function interToken(PDO $pdo, array $conta, bool $renovar = false): string
     if ($falta = pendenciasInter($conta)) {
         throw new InvalidArgumentException('Configure a integração com o Inter: falta ' . implode(', ', $falta) . '.');
     }
-    [$status, $corpo] = interHttp($conta, 'POST', '/oauth/v2/token', [
-        'client_id' => $conta['inter_client_id'],
-        'client_secret' => descriptografar($conta['inter_client_secret']),
-        'grant_type' => 'client_credentials',
-        'scope' => INTER_ESCOPOS,
-    ], null, true);
-    if ($status !== 200 || empty($corpo['access_token'])) {
-        throw new RuntimeException(interMensagemErro($status, $corpo));
+    $r = interPedirToken(contaParaIntegracao($conta), (string) descriptografar($conta['inter_client_secret']), contextoInter($pdo, $conta));
+    if (!$r['ok']) {
+        throw new RuntimeException($r['mensagem']);
     }
-    $expira = date('Y-m-d H:i:s', time() + (int) ($corpo['expires_in'] ?? 3600));
+    $expira = date('Y-m-d H:i:s', time() + (int) ($r['json']['expires_in'] ?? 3600));
     $pdo->prepare('UPDATE contas_bancarias SET inter_token = ?, inter_token_expira = ? WHERE id = ?')
-        ->execute([criptografar($corpo['access_token']), $expira, $conta['id']]);
-    return $corpo['access_token'];
+        ->execute([criptografar($r['json']['access_token']), $expira, $conta['id']]);
+    return $r['json']['access_token'];
 }
 
-/** Chamada autenticada; renova o token uma vez se o Inter responder 401. */
-function interApi(PDO $pdo, array $conta, string $metodo, string $caminho, ?array $corpo = null): array
+/**
+ * Chama uma função da integração para a conta (ex.: 'interConsultarBoleto')
+ * e devolve o resultado; recusa do banco vira RuntimeException.
+ */
+function inter(PDO $pdo, array $conta, string $funcao, ...$argumentos): array
 {
-    [$status, $resposta] = interHttp($conta, $metodo, $caminho, $corpo, interToken($pdo, $conta));
-    if ($status === 401) {
-        [$status, $resposta] = interHttp($conta, $metodo, $caminho, $corpo, interToken($pdo, $conta, true));
+    if ($problema = problemaIntegracaoBancaria()) {
+        throw new RuntimeException($problema);
     }
-    if ($status >= 400) {
-        throw new RuntimeException(interMensagemErro($status, $resposta));
+    $r = $funcao(contaParaIntegracao($conta), ...[...$argumentos, contextoInter($pdo, $conta)]);
+    if (!$r['ok']) {
+        throw new RuntimeException($r['mensagem'] ?: 'O Inter recusou.');
     }
-    return is_array($resposta) ? $resposta : [];
+    return $r;
 }
 
 // ---------------------------------------------------------------
@@ -281,40 +185,21 @@ function corpoBoletoInter(PDO $pdo, array $titulo, array $pagador): array
     if ($falta = faltandoParaBoleto($pagador)) {
         throw new InvalidArgumentException('Complete o cadastro do pagador para emitir boleto: falta ' . implode(', ', $falta) . '.');
     }
-    $doc = apenasDigitos((string) $pagador['documento']);
-    $fone = apenasDigitos((string) ($pagador['celular'] ?: $pagador['telefone']));
-    $corpo = [
-        'seuNumero' => (string) $titulo['id'],
-        'valorNominal' => round((float) $titulo['valor'], 2),
-        'dataVencimento' => $titulo['data_vencimento'],
-        'numDiasAgenda' => 60,
-        'pagador' => array_filter([
-            'cpfCnpj' => $doc,
-            'tipoPessoa' => strlen($doc) === 14 ? 'JURIDICA' : 'FISICA',
-            'nome' => mb_substr($pagador['nome'], 0, 100),
-            'endereco' => mb_substr((string) $pagador['logradouro'], 0, 90),
-            'numero' => mb_substr((string) $pagador['numero'], 0, 10),
-            'complemento' => mb_substr((string) $pagador['complemento'], 0, 30),
-            'bairro' => mb_substr((string) $pagador['bairro'], 0, 60),
-            'cidade' => mb_substr((string) $pagador['cidade'], 0, 60),
-            'uf' => $pagador['uf'],
-            'cep' => apenasDigitos((string) $pagador['cep']),
-            'email' => $pagador['email'] ?: null,
-            'ddd' => strlen($fone) >= 10 ? substr($fone, 0, 2) : null,
-            'telefone' => strlen($fone) >= 10 ? substr($fone, 2) : null,
-        ], fn ($v) => $v !== null && $v !== ''),
-    ];
     [$multaPct, $jurosMes] = regraAtualizacao($pdo, $titulo);
-    if ($multaPct > 0) {
-        $corpo['multa'] = ['codigo' => 'PERCENTUAL', 'taxa' => round($multaPct, 2)];
-    }
-    if ($jurosMes > 0) {
-        $corpo['mora'] = ['codigo' => 'TAXAMENSAL', 'taxa' => round($jurosMes, 2)];
-    }
-    if (!empty($titulo['descricao'])) {
-        $corpo['mensagem'] = ['linha1' => mb_substr($titulo['descricao'], 0, 78)];
-    }
-    return $corpo;
+    return interMontarBoleto([
+        // Nº do documento: o que foi digitado no título (em geral o nº do pedido); sem ele, o nº do título no sistema.
+        'seu_numero' => trim((string) $titulo['numero_titulo']) !== '' ? trim((string) $titulo['numero_titulo']) : (string) $titulo['id'],
+        'valor' => (float) $titulo['valor'],
+        'vencimento' => $titulo['data_vencimento'],
+        'pagador' => [
+            'documento' => (string) $pagador['documento'], 'nome' => $pagador['nome'], 'logradouro' => $pagador['logradouro'], 'numero' => $pagador['numero'],
+            'complemento' => $pagador['complemento'], 'bairro' => $pagador['bairro'], 'cidade' => $pagador['cidade'], 'uf' => $pagador['uf'],
+            'cep' => $pagador['cep'], 'email' => $pagador['email'], 'telefone' => $pagador['celular'] ?: $pagador['telefone'],
+        ],
+        'multa_percentual' => $multaPct,
+        'juros_mes' => $jurosMes,
+        'mensagem' => $titulo['descricao'] ?? '',
+    ]);
 }
 
 /** Emite o boleto do título na conta do Inter e guarda linha digitável e Pix. */
@@ -333,11 +218,7 @@ function emitirBoletoInter(PDO $pdo, array $titulo, array $conta): void
         throw new InvalidArgumentException('Informe o pagador do título antes de emitir o boleto.');
     }
     interContextoTitulo((int) $titulo['id'], true);
-    $resposta = interApi($pdo, $conta, 'POST', '/cobranca/v3/cobrancas', corpoBoletoInter($pdo, $titulo, $pagador));
-    $codigo = $resposta['codigoSolicitacao'] ?? null;
-    if (!$codigo) {
-        throw new RuntimeException('O Inter não devolveu o código da cobrança.');
-    }
+    $codigo = inter($pdo, $conta, 'interEmitirBoleto', corpoBoletoInter($pdo, $titulo, $pagador))['codigo'];
     $pdo->prepare("UPDATE contas_receber SET boleto_conta_id = ?, boleto_codigo = ?, boleto_situacao = 'EMITIDO', boleto_emitido_em = NOW(),
                    boleto_nosso_numero = NULL, boleto_linha_digitavel = NULL, boleto_codigo_barras = NULL, boleto_pix = NULL, conta_destino_id = ? WHERE id = ?")
         ->execute([$conta['id'], $codigo, $conta['id'], $titulo['id']]);
@@ -363,17 +244,15 @@ function consultarBoletoInter(PDO $pdo, int $tituloId): string
     }
     $conta = contaBancaria($pdo, (int) $t['boleto_conta_id']);
     interContextoTitulo($tituloId, true);
-    $r = interApi($pdo, $conta, 'GET', '/cobranca/v3/cobrancas/' . rawurlencode($t['boleto_codigo']));
-    $cob = $r['cobranca'] ?? [];
-    $situacao = (string) ($cob['situacao'] ?? 'DESCONHECIDA');
+    $cob = inter($pdo, $conta, 'interConsultarBoleto', (string) $t['boleto_codigo'])['cobranca'];
+    $situacao = $cob['situacao'] ?: 'DESCONHECIDA';
     $pdo->prepare('UPDATE contas_receber SET boleto_situacao = ?, boleto_nosso_numero = COALESCE(?, boleto_nosso_numero), boleto_linha_digitavel = COALESCE(?, boleto_linha_digitavel),
                    boleto_codigo_barras = COALESCE(?, boleto_codigo_barras), boleto_pix = COALESCE(?, boleto_pix) WHERE id = ?')
-        ->execute([$situacao, $r['boleto']['nossoNumero'] ?? null, $r['boleto']['linhaDigitavel'] ?? null, $r['boleto']['codigoBarras'] ?? null,
-            $r['pix']['pixCopiaECola'] ?? null, $tituloId]);
+        ->execute([$situacao, $cob['nosso_numero'] ?: null, $cob['linha'], $cob['barras'], $cob['pix'], $tituloId]);
 
     if ($situacao === 'RECEBIDO' && in_array($t['status'], ['pendente', 'devolvido'], true)) {
-        $valor = (float) ($cob['valorTotalRecebido'] ?? $cob['valorNominal'] ?? $t['valor']);
-        $data = substr((string) ($cob['dataSituacao'] ?? date('Y-m-d')), 0, 10) ?: date('Y-m-d');
+        $valor = (float) ($cob['valor_recebido'] ?? $cob['valor'] ?: $t['valor']);
+        $data = $cob['data_situacao'] ?: date('Y-m-d');
         $pdo->beginTransaction();
         baixarReceber($pdo, $t, $data, $valor, (int) $conta['id']);
         $pdo->commit();
@@ -387,28 +266,20 @@ function pdfBoletoInter(PDO $pdo, array $titulo): string
 {
     $conta = contaBancaria($pdo, (int) $titulo['boleto_conta_id']);
     interContextoTitulo((int) $titulo['id'], true);
-    $r = interApi($pdo, $conta, 'GET', '/cobranca/v3/cobrancas/' . rawurlencode($titulo['boleto_codigo']) . '/pdf');
-    $pdf = base64_decode((string) ($r['pdf'] ?? ''), true);
-    if (!$pdf) {
-        throw new RuntimeException('O Inter não devolveu o PDF do boleto.');
-    }
-    return $pdf;
+    return inter($pdo, $conta, 'interPdfBoleto', (string) $titulo['boleto_codigo'])['pdf'];
 }
 
 function cancelarBoletoInter(PDO $pdo, array $titulo, string $motivo): void
 {
     $conta = contaBancaria($pdo, (int) $titulo['boleto_conta_id']);
     interContextoTitulo((int) $titulo['id'], true);
-    interApi($pdo, $conta, 'POST', '/cobranca/v3/cobrancas/' . rawurlencode($titulo['boleto_codigo']) . '/cancelar', ['motivoCancelamento' => mb_substr($motivo ?: 'Cancelado pelo beneficiário', 0, 50)]);
+    inter($pdo, $conta, 'interCancelarBoleto', (string) $titulo['boleto_codigo'], $motivo);
     $pdo->prepare("UPDATE contas_receber SET boleto_situacao = 'CANCELADO' WHERE id = ?")->execute([$titulo['id']]);
 }
 
 function rotuloSituacaoBoleto(?string $s): string
 {
-    return [
-        'EMITIDO' => 'Emitido', 'A_RECEBER' => 'A receber', 'ATRASADO' => 'Atrasado', 'RECEBIDO' => 'Pago', 'MARCADO_RECEBIDO' => 'Marcado como pago',
-        'CANCELADO' => 'Cancelado', 'EXPIRADO' => 'Expirado', 'FALHA_EMISSAO' => 'Falha na emissão', 'EM_PROCESSAMENTO' => 'Em processamento', 'PROTESTO' => 'Em protesto',
-    ][$s ?? ''] ?? ($s ?: '-');
+    return function_exists('interRotuloSituacao') ? interRotuloSituacao($s) : ($s ?: '-');
 }
 
 // ---------------------------------------------------------------
@@ -434,7 +305,7 @@ function registrarWebhookInter(PDO $pdo, array $conta): string
         throw new InvalidArgumentException('O Inter só aceita webhook em endereço https:// — acesse o sistema pelo endereço com https (ou defina URL_SISTEMA no config.php).');
     }
     interContextoTitulo(null, true);
-    interApi($pdo, $conta, 'PUT', '/cobranca/v3/cobrancas/webhook', ['webhookUrl' => $url]);
+    inter($pdo, $conta, 'interCadastrarWebhook', $url);
     $pdo->prepare('UPDATE contas_bancarias SET webhook_registrado_em = NOW() WHERE id = ?')->execute([$conta['id']]);
     return $url;
 }
@@ -443,21 +314,13 @@ function registrarWebhookInter(PDO $pdo, array $conta): string
 function consultarWebhookInter(PDO $pdo, array $conta): ?array
 {
     interContextoTitulo(null, true);
-    try {
-        $r = interApi($pdo, $conta, 'GET', '/cobranca/v3/cobrancas/webhook');
-    } catch (RuntimeException $e) {
-        if (str_contains($e->getMessage(), '(404)') || str_contains($e->getMessage(), ' 404')) {
-            return null;
-        }
-        throw $e;
-    }
-    return !empty($r['webhookUrl']) ? $r : null;
+    return inter($pdo, $conta, 'interConsultarWebhook')['webhook'];
 }
 
 function excluirWebhookInter(PDO $pdo, array $conta): void
 {
     interContextoTitulo(null, true);
-    interApi($pdo, $conta, 'DELETE', '/cobranca/v3/cobrancas/webhook');
+    inter($pdo, $conta, 'interExcluirWebhook');
     $pdo->prepare('UPDATE contas_bancarias SET webhook_registrado_em = NULL WHERE id = ?')->execute([$conta['id']]);
 }
 
@@ -469,10 +332,11 @@ function excluirWebhookInter(PDO $pdo, array $conta): void
 function processarWebhookInter(PDO $pdo, int $contaId, array $avisos): int
 {
     $atualizados = 0;
+    // $avisos: já lidos pela integração (interLerAvisos): codigo, situacao, bruto.
     foreach ($avisos as $aviso) {
-        $codigo = (string) ($aviso['codigoSolicitacao'] ?? '');
+        $codigo = $aviso['codigo'];
         $pdo->prepare('INSERT INTO webhook_eventos (conta_id, codigo, situacao, payload, ip) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$contaId, $codigo ?: null, $aviso['situacao'] ?? null, json_encode($aviso, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), $_SERVER['REMOTE_ADDR'] ?? null]);
+            ->execute([$contaId, $codigo ?: null, $aviso['situacao'], json_encode($aviso['bruto'], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), $_SERVER['REMOTE_ADDR'] ?? null]);
         $eventoId = (int) $pdo->lastInsertId();
         $stmt = $pdo->prepare('SELECT id FROM contas_receber WHERE boleto_codigo = ? AND boleto_conta_id = ?');
         $stmt->execute([$codigo, $contaId]);
@@ -525,27 +389,84 @@ function boletosEmAberto(PDO $pdo, ?int $contaId = null): array
 }
 
 /**
- * Consulta no banco os boletos em aberto e dá baixa nos pagos (cron e a aba
- * Conferir boletos). Devolve [conferidos, pagos, erros[id => mensagem], situacoes[id => situação]].
+ * Conferência completa de uma conta, sem depender do webhook: busca no Inter
+ * a lista de boletos (de 100 em 100, poucas chamadas), dá baixa nos títulos
+ * cujo boleto foi pago (consulta só esses), atualiza a situação dos outros e
+ * liga os boletos cujo nosso número já está anotado no título.
+ * Devolve o resumo em texto.
  */
-function conferirBoletosInter(PDO $pdo, ?int $contaId = null): array
+function conferirContaInter(PDO $pdo, array $conta): string
 {
-    $boletos = boletosEmAberto($pdo, $contaId);
-    $pagos = 0;
+    if ($falta = pendenciasInter($conta)) {
+        throw new RuntimeException('API do Inter não configurada: ' . implode(', ', $falta) . '.');
+    }
+    // Período: dos títulos em aberto que têm (ou podem ter) boleto, no máximo 1 ano para trás.
+    $stmt = $pdo->prepare("SELECT MIN(data_vencimento), MAX(data_vencimento) FROM contas_receber
+        WHERE status IN ('pendente', 'devolvido') AND (boleto_codigo IS NOT NULL OR boleto_nosso_numero IS NOT NULL OR numero_titulo IS NOT NULL)");
+    $stmt->execute();
+    [$min, $max] = $stmt->fetch(PDO::FETCH_NUM);
+    if (!$min) {
+        return 'nenhum título em aberto com boleto.';
+    }
+    $de = max($min, date('Y-m-d', strtotime('-1 year')));
+    $ate = max($max, date('Y-m-d'));
+    $cobrancas = buscarCobrancasInter($pdo, $conta, $de, $ate);
+    $porCodigo = array_column($cobrancas, null, 'codigo');
+
+    $pagos = $atualizados = 0;
     $erros = [];
-    $situacoes = [];
-    foreach ($boletos as $b) {
+    foreach (boletosEmAberto($pdo, (int) $conta['id']) as $b) {
+        $c = $porCodigo[$b['boleto_codigo']] ?? null;
         try {
-            $situacoes[$b['id']] = consultarBoletoInter($pdo, (int) $b['id']);
-            $pagos += $situacoes[$b['id']] === 'RECEBIDO' ? 1 : 0;
+            if (!$c || !interSituacaoEmAberto($c['situacao'])) {
+                // Pago, cancelado ou fora da lista: a consulta confirma e dá a baixa.
+                $pagos += consultarBoletoInter($pdo, (int) $b['id']) === 'RECEBIDO' ? 1 : 0;
+            } elseif ($c['situacao'] !== $b['boleto_situacao']) {
+                $pdo->prepare('UPDATE contas_receber SET boleto_situacao = ? WHERE id = ?')->execute([$c['situacao'], $b['id']]);
+                $atualizados++;
+            }
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            $erros[$b['id']] = $e->getMessage();
+            $erros[] = '#' . $b['id'] . ': ' . $e->getMessage();
         }
     }
-    return [count($boletos), $pagos, $erros, $situacoes];
+    [$sobram] = sugerirVinculosInter($pdo, $conta, $de, $ate, $cobrancas);
+    [$ligados] = ligarPeloNossoNumeroInter($pdo, $conta, $sobram);
+    return count($cobrancas) . ' boleto(s) no Inter conferido(s): ' . $pagos . ' pago(s) baixado(s), ' . count($ligados) . ' ligado(s) pelo nosso número'
+        . ($atualizados ? ', ' . $atualizados . ' com situação atualizada' : '') . ($erros ? ', ' . count($erros) . ' com erro (' . mb_substr($erros[0], 0, 80) . ')' : '') . '.';
+}
+
+/**
+ * A rotina do cron (scripts/rotinas.php boletos, a cada 5 minutos): confere
+ * cada conta do Inter uma vez por dia, no horário marcado em Conferir boletos.
+ * $agora = confere já, sem olhar o horário. Devolve [nome da conta => resumo].
+ */
+function conferenciaAutomaticaBoletos(PDO $pdo, bool $agora = false): array
+{
+    $contas = $pdo->query("SELECT * FROM contas_bancarias WHERE integracao = 'inter' AND ativo = 1"
+        . ($agora ? '' : ' AND conferencia_horario IS NOT NULL AND NOW() >= TIMESTAMP(CURDATE(), conferencia_horario)
+            AND (conferencia_ultima_em IS NULL OR conferencia_ultima_em < TIMESTAMP(CURDATE(), conferencia_horario))'))->fetchAll();
+    $feitas = [];
+    foreach ($contas as $conta) {
+        // Marca antes de começar: duas rotinas ao mesmo tempo não conferem a mesma conta.
+        $reserva = $pdo->prepare('UPDATE contas_bancarias SET conferencia_ultima_em = NOW() WHERE id = ?'
+            . ($agora ? '' : ' AND (conferencia_ultima_em IS NULL OR conferencia_ultima_em < TIMESTAMP(CURDATE(), conferencia_horario))'));
+        $reserva->execute([$conta['id']]);
+        if ($reserva->rowCount() !== 1) {
+            continue;
+        }
+        try {
+            $resumo = conferirContaInter($pdo, $conta);
+        } catch (Throwable $e) {
+            $resumo = 'Não conferiu: ' . $e->getMessage();
+        }
+        $pdo->prepare('UPDATE contas_bancarias SET conferencia_ultima_resumo = ? WHERE id = ?')->execute([mb_substr($resumo, 0, 255), $conta['id']]);
+        registrarAtividadeUsuario(null, 'Sistema', 'boletos', 'conferencia', 'Conferência ' . ($agora ? '' : 'diária ') . 'dos boletos do ' . $conta['nome'] . ': ' . $resumo);
+        $feitas[$conta['nome']] = $resumo;
+    }
+    return $feitas;
 }
 
 // ---------------------------------------------------------------
@@ -559,47 +480,7 @@ function conferirBoletosInter(PDO $pdo, ?int $contaId = null): array
 function buscarCobrancasInter(PDO $pdo, array $conta, string $de, string $ate, ?string $documentoPagador = null): array
 {
     interContextoTitulo(null, true);
-    $itens = [];
-    for ($pagina = 0; $pagina < 50; $pagina++) {
-        // Na v3 a paginação vai como "paginacao.paginaAtual" / "paginacao.itensPorPagina";
-        // sem o prefixo o Inter ignora e devolve sempre a 1ª página (boletos faltando e repetidos).
-        $query = array_filter([
-            'dataInicial' => $de, 'dataFinal' => $ate, 'filtrarDataPor' => 'VENCIMENTO',
-            'cpfCnpjPessoaPagadora' => $documentoPagador ? apenasDigitos($documentoPagador) : null,
-            'paginacao.itensPorPagina' => 100, 'paginacao.paginaAtual' => $pagina,
-            'itensPorPagina' => 100, 'paginaAtual' => $pagina, // forma antiga, que o Inter aceitava sem erro
-        ], fn ($v) => $v !== null);
-        $r = interApi($pdo, $conta, 'GET', '/cobranca/v3/cobrancas?' . http_build_query($query));
-        $novos = 0;
-        foreach ((array) ($r['cobrancas'] ?? $r['content'] ?? []) as $item) {
-            $c = $item['cobranca'] ?? $item;
-            $codigo = (string) ($c['codigoSolicitacao'] ?? '');
-            if ($codigo === '' || isset($itens[$codigo])) {
-                continue; // mesma cobrança de novo: não duplica
-            }
-            $novos++;
-            $itens[$codigo] = [
-                'codigo' => (string) ($c['codigoSolicitacao'] ?? ''),
-                'seu_numero' => (string) ($c['seuNumero'] ?? ''),
-                'nosso_numero' => (string) ($item['boleto']['nossoNumero'] ?? $c['nossoNumero'] ?? ''),
-                'situacao' => (string) ($c['situacao'] ?? ''),
-                'valor' => (float) ($c['valorNominal'] ?? 0),
-                'vencimento' => substr((string) ($c['dataVencimento'] ?? ''), 0, 10),
-                'emissao' => substr((string) ($c['dataEmissao'] ?? ''), 0, 10),
-                'pagador_nome' => (string) ($c['pagador']['nome'] ?? ''),
-                'pagador_documento' => apenasDigitos((string) ($c['pagador']['cpfCnpj'] ?? '')),
-                'linha' => $item['boleto']['linhaDigitavel'] ?? null,
-                'barras' => $item['boleto']['codigoBarras'] ?? null,
-                'pix' => $item['pix']['pixCopiaECola'] ?? null,
-            ];
-        }
-        $totalPaginas = (int) ($r['totalPaginas'] ?? 1);
-        // Página sem nada novo: o banco repetiu a anterior; para aqui em vez de rodar à toa.
-        if ($pagina + 1 >= $totalPaginas || !$novos) {
-            break;
-        }
-    }
-    return array_values($itens);
+    return inter($pdo, $conta, 'interListarBoletos', $de, $ate, $documentoPagador)['cobrancas'];
 }
 
 /** Liga ao título uma cobrança que já existe no Inter e atualiza a situação (dá baixa, se já paga). */
@@ -648,10 +529,8 @@ function vincularBoletoInter(PDO $pdo, array $titulo, array $conta, string $nume
     if (preg_match('/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i', $numero)) {
         // Código da cobrança (UUID): consulta direto.
         interContextoTitulo((int) $titulo['id'], true);
-        $r = interApi($pdo, $conta, 'GET', '/cobranca/v3/cobrancas/' . rawurlencode($numero));
-        $c = $r['cobranca'] ?? [];
-        $achada = ['codigo' => $numero, 'situacao' => (string) ($c['situacao'] ?? ''), 'emissao' => substr((string) ($c['dataEmissao'] ?? ''), 0, 10),
-            'nosso_numero' => (string) ($r['boleto']['nossoNumero'] ?? ''), 'linha' => $r['boleto']['linhaDigitavel'] ?? null, 'barras' => $r['boleto']['codigoBarras'] ?? null, 'pix' => $r['pix']['pixCopiaECola'] ?? null];
+        $achada = inter($pdo, $conta, 'interConsultarBoleto', $numero)['cobranca'];
+        $achada['codigo'] = $numero;
         return ligarCobrancaAoTitulo($pdo, $titulo, $conta, $achada);
     }
     // Procura em volta do vencimento (o boleto pode ter sido emitido com outra data).
@@ -682,9 +561,9 @@ function vincularBoletoInter(PDO $pdo, array $titulo, array $conta, string $nume
  * nenhum título, cada uma com o título em aberto (sem boleto) que bate em
  * valor e vencimento — e, se houver, pelo documento ou nome do pagador.
  */
-function sugerirVinculosInter(PDO $pdo, array $conta, string $de, string $ate): array
+function sugerirVinculosInter(PDO $pdo, array $conta, string $de, string $ate, ?array $cobrancas = null): array
 {
-    $cobrancas = buscarCobrancasInter($pdo, $conta, $de, $ate);
+    $cobrancas ??= buscarCobrancasInter($pdo, $conta, $de, $ate);
     $conhecidos = array_flip($pdo->query('SELECT boleto_codigo FROM contas_receber WHERE boleto_codigo IS NOT NULL')->fetchAll(PDO::FETCH_COLUMN));
     // Nosso número anotado num título que já não está em aberto (recebido,
     // renegociado...): esse boleto já foi tratado, não precisa aparecer.

@@ -407,7 +407,8 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <td><input type="checkbox" class="form-check-input selecao-item" value="<?= (int) $t['id'] ?>"
                     data-valor="<?= e((string) ($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor'])) ?>"
                     data-atualizado="<?= e((string) ($t['status'] === 'recebido' ? $t['valor_recebido'] : $at['total'])) ?>"
-                    data-aberto="<?= $aberto ? 1 : 0 ?>" data-boleto="<?= $boletoOk ? 1 : 0 ?>"></td>
+                    data-aberto="<?= $aberto ? 1 : 0 ?>" data-boleto="<?= $boletoOk ? 1 : 0 ?>" data-pdf="<?= $temBoleto ? 1 : 0 ?>"
+                    data-nome="<?= e($pagador . ' · ' . formatDate($t['data_vencimento'])) ?>"></td>
                 <td><span class="icone-titulo" title="<?= e(tipoTituloLabel($t['tipo'])) ?>"><i class="bi <?= $iconesTipo[$t['tipo']] ?? 'bi-receipt' ?>"></i></span></td>
                 <td>
                     <div class="d-flex align-items-center gap-2">
@@ -424,6 +425,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                         <?= e(implode(' · ', array_filter([
                             $t['numero_titulo'] ? 'nº ' . $t['numero_titulo'] : null,
                             $t['boleto_nosso_numero'] && $t['boleto_nosso_numero'] !== $t['numero_titulo'] ? 'nosso nº ' . $t['boleto_nosso_numero'] : null,
+                            $t['boleto_emitido_em'] ? 'emitido ' . date('d/m/y', strtotime($t['boleto_emitido_em'])) : null,
                             $t['conta_nome'],
                         ])) ?: '—') ?>
                     </div>
@@ -476,6 +478,7 @@ require __DIR__ . '/../../includes/layout_header.php';
     <button type="button" class="btn btn-sm btn-brand" onclick="abrirBaixaLote()"><i class="bi bi-check2-all"></i> Receber</button>
     <button type="button" class="btn btn-sm btn-acao" onclick="renegociarSelecionados()"><i class="bi bi-arrow-left-right"></i> Renegociar</button>
     <?php if ($podeBoleto): ?><button type="button" class="btn btn-sm btn-acao" onclick="abrirRegistroBoletos()"><i class="bi bi-upc-scan"></i> Registrar boleto</button><?php endif; ?>
+    <button type="button" class="btn btn-sm btn-acao" id="btn-pdfs-boletos" onclick="baixarPdfsBoletos(this)"><i class="bi bi-file-earmark-pdf"></i> PDF dos boletos</button>
     <button type="button" class="btn btn-sm btn-acao" onclick="abrirComSelecao({imprimir: 1}, true)"><i class="bi bi-printer"></i> Imprimir</button>
     <button type="button" class="btn btn-sm btn-acao" title="Desmarcar todos" onclick="document.querySelectorAll('.selecao-item').forEach((c) => (c.checked = false)); document.dispatchEvent(new Event('selecao-mudou'));"><i class="bi bi-x-lg"></i></button>
 </div>
@@ -539,6 +542,53 @@ function mostrarBarraSelecao() {
 document.addEventListener('change', mostrarBarraSelecao);
 document.addEventListener('selecao-mudou', mostrarBarraSelecao);
 mostrarBarraSelecao();
+// PDF dos boletos marcados: busca um por um no Inter (boleto_pdf.php) e junta
+// tudo num arquivo só aqui no navegador (pdf-lib), pronto para imprimir.
+async function baixarPdfsBoletos(botao) {
+    const marcados = [...document.querySelectorAll('.selecao-item:checked')];
+    const comBoleto = marcados.filter((c) => c.dataset.pdf === '1');
+    if (!comBoleto.length) { alert(marcados.length ? 'Nenhum dos marcados tem boleto registrado no banco.' : 'Marque os títulos.'); return; }
+    if (comBoleto.length > 100) { alert('Marque no máximo 100 por vez.'); return; }
+    const textoOriginal = botao.innerHTML;
+    botao.disabled = true;
+    const falhas = marcados.filter((c) => c.dataset.pdf !== '1').map((c) => c.dataset.nome + ': sem boleto no banco');
+    try {
+        if (!window.PDFLib) {
+            await new Promise((ok, erro) => {
+                const s = document.createElement('script');
+                s.src = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+                s.onload = ok; s.onerror = () => erro(new Error('Não consegui carregar o juntador de PDF.'));
+                document.head.appendChild(s);
+            });
+        }
+        const final = await PDFLib.PDFDocument.create();
+        for (let i = 0; i < comBoleto.length; i++) {
+            botao.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Baixando ' + (i + 1) + ' de ' + comBoleto.length + '...';
+            try {
+                const r = await fetch('/receber/boleto_pdf.php?id=' + comBoleto[i].value);
+                if (!(r.headers.get('Content-Type') || '').includes('pdf')) throw new Error((await r.text()).replace(/<[^>]+>/g, '').slice(0, 150));
+                const doc = await PDFLib.PDFDocument.load(await r.arrayBuffer());
+                (await final.copyPages(doc, doc.getPageIndices())).forEach((p) => final.addPage(p));
+            } catch (e) {
+                falhas.push(comBoleto[i].dataset.nome + ': ' + e.message);
+            }
+        }
+        if (final.getPageCount()) {
+            const blob = new Blob([await final.save()], { type: 'application/pdf' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = 'boletos-' + new Date().toISOString().slice(0, 10) + '.pdf';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        }
+        if (falhas.length) alert('Ficaram de fora (' + falhas.length + '):\n' + falhas.join('\n'));
+    } catch (e) {
+        alert(e.message);
+    } finally {
+        botao.disabled = false;
+        botao.innerHTML = textoOriginal;
+    }
+}
 function excluirTitulo(id, pergunta) {
     if (!confirm(pergunta)) return;
     const f = document.getElementById('form-excluir');

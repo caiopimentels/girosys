@@ -388,6 +388,9 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <div class="col-md-3"><label class="form-label">Condição</label><input type="text" class="form-control" id="parc-condicao" value="3x" placeholder="3x ou 30 60 90" autocomplete="off">
                         <div class="form-text"><code>3x</code> = mensal · <code>30 60 90</code> = dias da data base</div></div>
                     <div class="col-md-4" id="bloco-parc-venc"><label class="form-label">1º vencimento</label><input type="date" class="form-control" id="parc-venc"></div>
+                    <div class="col-md-4"><label class="form-label">Nº do documento</label>
+                        <input type="text" class="form-control" id="parc-numero" maxlength="12" placeholder="nº do pedido" autocomplete="off">
+                        <div class="form-text">O banco exige no boleto. Em 3x: 1234-1, 1234-2, 1234-3.</div></div>
                     <div class="col-md-4"><label class="form-label">Tipo</label>
                         <select class="form-select" id="parc-tipo"><?php foreach (tiposTitulo() as $k => $v): ?><option value="<?= e($k) ?>"><?= e($v) ?></option><?php endforeach; ?></select></div>
                     <div class="col-md-4" id="bloco-parc-arred"><label class="form-label">Arredondar para cima</label>

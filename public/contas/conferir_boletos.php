@@ -14,18 +14,27 @@ if (!$conta) {
 }
 $pronta = contaTemInter($conta) && !pendenciasInter($conta);
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'horario') {
+    // Conferência diária: horário (vazio = desligada). A rotina do cron roda a cada 5 minutos.
+    $horario = preg_match('/^\d{2}:\d{2}$/', input('conferencia_horario')) ? input('conferencia_horario') . ':00' : null;
+    $pdo->prepare('UPDATE contas_bancarias SET conferencia_horario = ? WHERE id = ?')->execute([$horario, $id]);
+    registrarAtividade('contas_bancarias', 'integracao', 'Conferência diária dos boletos do ' . $conta['nome'] . ': ' . ($horario ? 'todo dia às ' . substr($horario, 0, 5) : 'desligada'));
+    flash('success', $horario ? 'Conferência diária às ' . substr($horario, 0, 5) . '.' : 'Conferência diária desligada.');
+    redirect('/contas/conferir_boletos.php?id=' . $id);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pronta) {
     $tituloId = (int) ($_POST['titulo'] ?? 0);
+    @set_time_limit(300);
     try {
         if ($tituloId) {
             $situacao = consultarBoletoInter($pdo, $tituloId);
             registrarAtividade('boletos', 'consulta_boleto', 'Boleto do título #' . $tituloId . ' conferido no ' . $conta['nome'] . ': ' . rotuloSituacaoBoleto($situacao));
             flash('success', 'Título #' . $tituloId . ': ' . rotuloSituacaoBoleto($situacao) . ($situacao === 'RECEBIDO' ? ' — baixa lançada.' : '.'));
         } else {
-            [$conferidos, $pagos, $erros] = conferirBoletosInter($pdo, $id);
-            registrarAtividade('boletos', 'consulta_boleto', "Conferência dos boletos do {$conta['nome']}: {$conferidos} conferido(s), {$pagos} pago(s) baixado(s)" . ($erros ? ', ' . count($erros) . ' com erro' : ''));
-            flash($erros ? 'warning' : 'success', "{$conferidos} boleto(s) conferido(s), {$pagos} pago(s) baixado(s)."
-                . ($erros ? ' Com erro: ' . implode(' · ', array_map(fn ($t, $m) => "#{$t} {$m}", array_keys($erros), $erros)) : ''));
+            $resumo = conferirContaInter($pdo, $conta);
+            registrarAtividade('boletos', 'conferencia', 'Conferência dos boletos do ' . $conta['nome'] . ': ' . $resumo);
+            flash(str_contains($resumo, 'com erro') ? 'warning' : 'success', ucfirst($resumo));
         }
     } catch (InvalidArgumentException | RuntimeException $e) {
         if ($pdo->inTransaction()) {
@@ -38,9 +47,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pronta) {
 
 $boletos = boletosEmAberto($pdo, $id);
 $totalAberto = array_sum(array_column($boletos, 'valor'));
-$ultimaAutomatica = $pdo->prepare("SELECT MAX(criado_em) FROM banco_chamadas WHERE conta_bancaria_id = ? AND operacao = 'consultar_boleto' AND origem = 'automatico'");
-$ultimaAutomatica->execute([$id]);
-$ultimaAutomatica = $ultimaAutomatica->fetchColumn();
 
 $pageTitle = $conta['nome'];
 $pageBreadcrumb = 'Administração · Contas bancárias · Conferir boletos';
@@ -60,12 +66,21 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
 <div class="secao" style="max-width: 900px;">
     <div class="secao-titulo"><i class="bi bi-arrow-repeat"></i> Conferência</div>
     <p class="small text-muted mb-2">
-        Consulta no banco cada boleto em aberto e dá a baixa nos que já foram pagos — a mesma rotina que o cron
-        (<code>scripts/conferir_boletos.php</code>) roda sozinha.
-        <?= $ultimaAutomatica ? 'Última conferência automática: ' . formatDateTime($ultimaAutomatica) . '.' : 'Nenhuma conferência automática registrada ainda (confira se o cron está ligado).' ?>
+        Pergunta ao Inter a situação de todos os boletos, dá a baixa nos pagos e liga os boletos cujo nosso número já está no título,
+        para nada ficar sem baixar se um aviso do webhook não chegar.
     </p>
+    <form method="post" class="d-flex flex-wrap align-items-end gap-2 mb-3 p-3 rounded-3" style="background: var(--hover-bg);">
+        <input type="hidden" name="acao" value="horario">
+        <div><label class="form-label mb-1">Conferir sozinho todo dia às</label>
+            <input type="time" name="conferencia_horario" class="form-control form-control-sm" style="width: 130px;" value="<?= e(substr((string) $conta['conferencia_horario'], 0, 5)) ?>"></div>
+        <button class="btn btn-sm btn-outline-secondary">Salvar horário</button>
+        <div class="small text-muted ms-2">
+            <?php if ($conta['conferencia_horario']): ?>Ligada.<?php else: ?><strong>Desligada</strong> (horário vazio).<?php endif; ?>
+            <?= $conta['conferencia_ultima_em'] ? ' Última: ' . formatDateTime($conta['conferencia_ultima_em']) . ' · ' . e((string) $conta['conferencia_ultima_resumo']) : ' Ainda não rodou. Confira se o cron está ligado no servidor.' ?>
+        </div>
+    </form>
     <form method="post" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').innerHTML = '<span class=&quot;spinner-border spinner-border-sm&quot;></span> Conferindo...';">
-        <button class="btn btn-brand" <?= $boletos ? '' : 'disabled' ?>><i class="bi bi-arrow-repeat"></i> Conferir todos agora (<?= count($boletos) ?>)</button>
+        <button class="btn btn-brand"><i class="bi bi-arrow-repeat"></i> Conferir tudo agora</button>
         <a href="/contas/vincular_boletos.php?id=<?= (int) $id ?>" class="btn btn-outline-secondary ms-2"><i class="bi bi-link-45deg"></i> Vincular boletos emitidos fora do sistema</a>
     </form>
 </div>

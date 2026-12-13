@@ -67,6 +67,7 @@
                 <label class="mini-campo"><span>Tipo</span><select class="form-select" name="titulos[${i}][tipo]" data-campo="tipo">${Object.entries(tipos).map(([k, v]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
                 <label class="mini-campo"><span>Vencimento</span><input type="date" class="form-control" name="titulos[${i}][vencimento]" data-campo="vencimento" value="${escapar(t.vencimento)}"></label>
                 <label class="mini-campo"><span>Valor</span><input type="text" class="form-control text-end fw-semibold" name="titulos[${i}][valor]" data-campo="valor" data-moeda inputmode="decimal" placeholder="R$ 0,00" value="${t.valor ? Moeda.formatar(t.valor) : ''}"></label>
+                <label class="mini-campo"><span>Nº do documento</span><input type="text" class="form-control" name="titulos[${i}][numero_titulo]" data-campo="numero_titulo" maxlength="15" placeholder="nº do pedido" value="${escapar(t.numero_titulo)}"></label>
                 <div class="titulo-calc">
                     <div class="titulo-calc-rotulo">Líquido</div>
                     <div class="fw-semibold" data-saida="liquido">—</div>
@@ -75,14 +76,13 @@
             </div>
             <div class="titulo-detalhes d-none">
                     <div class="row g-2">
-                        <div class="col-md-4"><label class="form-label small mb-1">Pagador do título (emitente)</label>
+                        <div class="col-md-8"><label class="form-label small mb-1">Pagador do título (emitente)</label>
                             <input type="text" class="form-control" name="titulos[${i}][emitente_nome]" data-campo="emitente_nome" data-busca-pessoa="pagador" autocomplete="off-busca" placeholder="em branco = cheque do próprio cliente" value="${escapar(t.emitente_nome)}">
                             <div class="emitente-info"></div></div>
-                        <div class="col-md-2"><label class="form-label small mb-1">CPF/CNPJ</label><input type="text" class="form-control" name="titulos[${i}][emitente_documento]" data-campo="emitente_documento" inputmode="numeric" autocomplete="off-busca" value="${escapar(t.emitente_documento)}"></div>
-                        <div class="col-md-2"><label class="form-label small mb-1">Banco</label><input type="text" class="form-control" name="titulos[${i}][banco_titulo]" data-campo="banco_titulo" value="${escapar(t.banco_titulo)}"></div>
-                        <div class="col-md-1"><label class="form-label small mb-1">Nº</label><input type="text" class="form-control" name="titulos[${i}][numero_titulo]" data-campo="numero_titulo" value="${escapar(t.numero_titulo)}"></div>
-                        <div class="col-md-3"><label class="form-label small mb-1">Cai na conta</label><select class="form-select" name="titulos[${i}][conta_destino_id]" data-campo="conta_destino_id">${opcoesConta(conta)}</select></div>
-                        <div class="col-12"><input type="text" class="form-control" name="titulos[${i}][observacao]" data-campo="observacao" placeholder="Observação" value="${escapar(t.observacao)}"></div>
+                        <div class="col-md-4"><label class="form-label small mb-1">CPF/CNPJ</label><input type="text" class="form-control" name="titulos[${i}][emitente_documento]" data-campo="emitente_documento" inputmode="numeric" autocomplete="off-busca" value="${escapar(t.emitente_documento)}"></div>
+                        <div class="col-md-4"><label class="form-label small mb-1">Banco do cheque</label><input type="text" class="form-control" name="titulos[${i}][banco_titulo]" data-campo="banco_titulo" value="${escapar(t.banco_titulo)}"></div>
+                        <div class="col-md-8"><label class="form-label small mb-1">Cai na conta</label><select class="form-select" name="titulos[${i}][conta_destino_id]" data-campo="conta_destino_id">${opcoesConta(conta)}</select></div>
+                        <div class="col-12"><input type="text" class="form-control" name="titulos[${i}][observacao]" data-campo="observacao" placeholder="Observação (opcional)" value="${escapar(t.observacao)}"></div>
                     </div>
             </div>`;
         if (depoisDe) depoisDe.after(tb); else tabelaTitulos.appendChild(tb);
@@ -599,7 +599,10 @@
         if (doMesmo) copiar.conta_destino_id = campo(doMesmo, 'conta_destino_id').value;
         const substituir = $('#parc-substituir').checked;
         titulos().forEach((tb) => { if (substituir || !(Moeda.ler(campo(tb, 'valor').value) > 0)) tb.remove(); });
-        r.vencs.forEach((venc, i) => adicionarTitulo({ ...copiar, tipo: $('#parc-tipo').value, vencimento: venc, valor: r.valores[i] }));
+        // Nº do documento (o banco exige; em geral o nº do pedido): com mais de uma parcela, 1234-1, 1234-2...
+        const numero = $('#parc-numero').value.trim();
+        r.vencs.forEach((venc, i) => adicionarTitulo({ ...copiar, tipo: $('#parc-tipo').value, vencimento: venc, valor: r.valores[i],
+            numero_titulo: numero ? (r.vencs.length > 1 ? numero + '-' + (i + 1) : numero) : '' }));
         modalParc.hide();
         recalcular();
         $('#tabela-titulos').scrollIntoView({ behavior: 'smooth', block: 'center' });

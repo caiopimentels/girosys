@@ -520,3 +520,72 @@ function memorialAtualizacao(array $titulo, array $at, string $quando = 'hoje'):
     }
     return implode(' + ', $partes) . ' = <strong>' . formatMoney($at['total']) . '</strong> <span class="text-muted">(' . e($at['origem']) . ')</span>';
 }
+
+// ---------------------------------------------------------------
+// Histórico do título (de onde veio e tudo o que aconteceu com ele)
+// ---------------------------------------------------------------
+
+/**
+ * Linha do tempo do título, do mais antigo ao mais novo: a origem (operação,
+ * renegociação, lançamento avulso), o que ficou na auditoria do sistema
+ * (edição, boleto, recebimento, devolução...), as recusas do banco e os
+ * avisos do webhook. Cada item: [quando, ícone, texto, quem].
+ */
+function historicoTitulo(PDO $pdo, array $t): array
+{
+    $id = (int) $t['id'];
+    $itens = [];
+
+    // De onde veio.
+    if ($t['operacao_id']) {
+        $stmt = $pdo->prepare('SELECT o.data_base, o.criado_em, u.nome FROM operacoes o LEFT JOIN usuarios u ON u.id = o.usuario_id WHERE o.id = ?');
+        $stmt->execute([$t['operacao_id']]);
+        $op = $stmt->fetch();
+        $itens[] = [$op['criado_em'] ?? $t['criado_em'], 'bi-calculator', 'Entrou pela <a href="/operacoes/ver.php?id=' . (int) $t['operacao_id'] . '">operação #' . (int) $t['operacao_id'] . '</a>'
+            . ($op ? ' (borderô de ' . formatDate($op['data_base']) . ')' : ''), $op['nome'] ?? null];
+    } elseif ($t['renegociacao_id']) {
+        $itens[] = [$t['criado_em'], 'bi-arrow-left-right', 'Criado na <a href="/receber/renegociar.php?id=' . (int) $t['renegociacao_id'] . '">renegociação #' . (int) $t['renegociacao_id'] . '</a>', null];
+    } elseif ($t['restante_de_id']) {
+        $itens[] = [$t['criado_em'], 'bi-link-45deg', 'Criado com o restante do título #' . (int) $t['restante_de_id'], null];
+    } else {
+        $itens[] = [$t['criado_em'], 'bi-plus-circle', 'Lançado em Contas a receber (lançamento avulso)', null];
+    }
+
+    // Auditoria do sistema: tudo que cita "#<id>" (menos operação, renegociação etc. com o mesmo número).
+    $stmt = $pdo->prepare("SELECT criado_em, usuario_nome, operacao, descricao FROM log_atividades
+        WHERE modulo IN ('contas_receber', 'boletos') AND descricao LIKE ? ORDER BY id LIMIT 300");
+    $stmt->execute(['%#' . $id . '%']);
+    $icones = ['criacao' => 'bi-plus-circle', 'edicao' => 'bi-pencil', 'baixa' => 'bi-check2-circle', 'baixa_automatica' => 'bi-check2-circle', 'devolucao' => 'bi-arrow-return-left',
+        'estorno' => 'bi-arrow-counterclockwise', 'emissao_boleto' => 'bi-upc-scan', 'vinculo_boleto' => 'bi-link-45deg', 'consulta_boleto' => 'bi-search',
+        'cancelamento_boleto' => 'bi-x-circle', 'renegociacao' => 'bi-arrow-left-right', 'reabertura' => 'bi-arrow-counterclockwise'];
+    $temEmissao = false;
+    foreach ($stmt->fetchAll() as $l) {
+        if (!preg_match('/(?<![Oo]pera[çc][ãa]o |[Rr]enegocia[çc][ãa]o |webhook |pagar |aviso )#' . $id . '(?!\d)/u', $l['descricao'])) {
+            continue;
+        }
+        $temEmissao = $temEmissao || in_array($l['operacao'], ['emissao_boleto', 'vinculo_boleto'], true);
+        $itens[] = [$l['criado_em'], $icones[$l['operacao']] ?? 'bi-dot', e($l['descricao']), $l['usuario_nome']];
+    }
+
+    // Boleto: quando foi emitido no banco (se não ficou na auditoria, ex.: ligado antes de ela existir).
+    if ($t['boleto_emitido_em'] && !$temEmissao) {
+        $itens[] = [$t['boleto_emitido_em'], 'bi-upc-scan', 'Boleto emitido no banco' . ($t['boleto_nosso_numero'] ? ' · nosso nº ' . e($t['boleto_nosso_numero']) : ''), null];
+    }
+    // O banco recusou (emissão ou cancelamento).
+    $stmt = $pdo->prepare("SELECT criado_em, operacao, mensagem, usuario_id FROM banco_chamadas WHERE conta_receber_id = ? AND sucesso = 0 AND operacao IN ('emitir_boleto', 'cancelar_boleto') ORDER BY id");
+    $stmt->execute([$id]);
+    foreach ($stmt->fetchAll() as $c) {
+        $itens[] = [$c['criado_em'], 'bi-exclamation-triangle', ($c['operacao'] === 'emitir_boleto' ? 'O banco recusou a emissão do boleto' : 'O banco recusou o cancelamento') . ($c['mensagem'] ? ': ' . e($c['mensagem']) : ''), null];
+    }
+    // Avisos do banco (webhook) sobre este boleto.
+    if ($t['boleto_codigo']) {
+        $stmt = $pdo->prepare('SELECT recebido_em, situacao FROM webhook_eventos WHERE codigo = ? AND aceito = 1 ORDER BY id');
+        $stmt->execute([$t['boleto_codigo']]);
+        foreach ($stmt->fetchAll() as $w) {
+            $itens[] = [$w['recebido_em'], 'bi-broadcast', 'Aviso do banco: boleto ' . e(mb_strtolower(rotuloSituacaoBoleto($w['situacao']))), 'Banco Inter'];
+        }
+    }
+
+    usort($itens, fn ($a, $b) => strcmp((string) $a[0], (string) $b[0]));
+    return $itens;
+}

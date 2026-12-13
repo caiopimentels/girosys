@@ -9,6 +9,7 @@ require_once __DIR__ . '/financeiro.php';
 require_once __DIR__ . '/desconto.php';
 require_once __DIR__ . '/auditoria.php';
 require_once __DIR__ . '/smtp_mailer.php';
+require_once __DIR__ . '/integracao_bancaria.php';
 require_once __DIR__ . '/inter.php';
 
 // Sem ninguém logado: o que acontece aqui fica na auditoria como "Sistema".

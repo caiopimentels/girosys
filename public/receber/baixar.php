@@ -286,6 +286,8 @@ function modoEdicaoTitulo(editar) {
         <?php if ($t['banco_titulo']): ?><div><span>Banco</span><strong><?= e($t['banco_titulo']) ?></strong></div><?php endif; ?>
         <?php if ($t['descricao']): ?><div><span>Descrição</span><strong><?= e($t['descricao']) ?></strong></div><?php endif; ?>
         <?php if ($t['devolvido_em']): ?><div><span>Devolução</span><strong class="valor-negativo"><?= e($t['motivo_devolucao'] ?: formatDate($t['devolvido_em'])) ?></strong></div><?php endif; ?>
+        <div><span>Lançado em</span><strong><?= formatDateTime($t['criado_em']) ?></strong></div>
+        <?php if ($t['boleto_emitido_em']): ?><div><span>Boleto emitido em</span><strong><?= formatDate($t['boleto_emitido_em']) ?></strong></div><?php endif; ?>
         <?php if ($t['observacao']): ?><div class="largo"><span>Observação</span><strong class="fw-normal"><?= nl2br(e($t['observacao'])) ?></strong></div><?php endif; ?>
     </div>
     <div class="small mb-3">
@@ -295,6 +297,19 @@ function modoEdicaoTitulo(editar) {
         <?php if ($t['restante_de_id']): ?><div class="mt-1"><i class="bi bi-link-45deg"></i> Restante do <a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['restante_de_id'] ?>')">título #<?= (int) $t['restante_de_id'] ?></a></div><?php endif; ?>
         <?php foreach ($restantes as $rest): ?><div class="mt-1"><i class="bi bi-link-45deg"></i> Restante de <?= formatMoney($rest['valor']) ?> no <a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $rest['id'] ?>')">título #<?= (int) $rest['id'] ?></a> · <?= e(statusTelaReceber($rest) === 'recebido' ? 'recebido' : 'em aberto') ?></div><?php endforeach; ?>
     </div>
+
+    <?php // Histórico: de onde veio o título e tudo o que aconteceu com ele (financeiro.php › historicoTitulo). ?>
+    <?php $historicoTitulo = historicoTitulo($pdo, $t); ?>
+    <details class="historico-titulo mb-3" <?= count($historicoTitulo) <= 4 ? 'open' : '' ?>>
+        <summary><i class="bi bi-clock-history"></i> Histórico do título <span class="text-muted fw-normal">· <?= count($historicoTitulo) ?> registro(s)</span></summary>
+        <ol class="linha-tempo">
+            <?php foreach ($historicoTitulo as [$quando, $icone, $texto, $quem]): ?>
+                <li><span class="linha-tempo-icone"><i class="bi <?= e($icone) ?>"></i></span>
+                    <div><div class="small"><?= $texto ?></div>
+                        <div class="text-muted" style="font-size: .74rem;"><?= formatDateTime($quando) ?><?= $quem ? ' · ' . e($quem) : '' ?></div></div></li>
+            <?php endforeach; ?>
+        </ol>
+    </details>
 
     <?php // Boleto pelo Banco Inter (com Pix): emitir, linha digitável, PDF, consultar, cancelar. ?>
     <?php $contasBoleto = contasInter($pdo); $temBoleto = $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true); ?>

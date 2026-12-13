@@ -24,6 +24,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 $corpo = json_decode((string) file_get_contents('php://input'), true);
-$avisos = is_array($corpo) ? (array_is_list($corpo) ? $corpo : [$corpo]) : [];
-$atualizados = processarWebhookInter($pdo, (int) $conta['id'], $avisos);
+if (!function_exists('interLerAvisos')) {
+    // Sem a pasta da integração não dá para ler o aviso: 500 faz o Inter tentar de novo depois.
+    http_response_code(500);
+    echo json_encode(['ok' => false]);
+    exit;
+}
+$atualizados = processarWebhookInter($pdo, (int) $conta['id'], interLerAvisos($corpo));
 echo json_encode(['ok' => true, 'atualizados' => $atualizados]);
