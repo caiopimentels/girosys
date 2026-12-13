@@ -744,7 +744,10 @@ function testarApiInter(PDO $pdo, array $conta): array
     $par = @openssl_x509_check_private_key($x509, $key);
     $dias = $vence ? (int) floor(($vence - time()) / 86400) : null;
     $detalhe = 'Válido até ' . ($vence ? date('d/m/Y', $vence) : '?') . ($dias !== null ? ' (' . ($dias >= 0 ? 'faltam ' . $dias . ' dias' : 'VENCIDO') . ')' : '')
-        . ($par ? ' · a chave é deste certificado' : ' · a chave NÃO é deste certificado');
+        . ($par ? ' · a chave é deste certificado' : ' · a chave NÃO é deste certificado')
+        // Para conferir se é o certificado da mesma integração do Client ID: emissão e código (OU) do Inter.
+        . (!empty($info['validFrom_time_t']) ? ' · emitido em ' . date('d/m/Y H:i', (int) $info['validFrom_time_t']) : '')
+        . (!empty($info['subject']['OU']) ? ' · código ' . substr((string) (is_array($info['subject']['OU']) ? end($info['subject']['OU']) : $info['subject']['OU']), 0, 8) . '…' : '');
     $passos[] = ['Certificado e chave', $par && $dias !== null && $dias >= 0 ? ($dias < 30 ? null : true) : false, $detalhe . ($dias !== null && $dias >= 0 && $dias < 30 ? ' — renove no Inter antes de vencer.' : '')];
     if (!$par || ($dias !== null && $dias < 0)) {
         return $passos;
@@ -756,7 +759,11 @@ function testarApiInter(PDO $pdo, array $conta): array
         interToken($pdo, $conta, true);
         $passos[] = ['Autenticação (token)', true, 'Client ID, Client Secret e certificado aceitos pelo Inter (' . (int) round((microtime(true) - $inicio) * 1000) . ' ms) · ambiente ' . ($conta['inter_ambiente'] === 'sandbox' ? 'sandbox' : 'produção') . '.'];
     } catch (Throwable $e) {
-        $passos[] = ['Autenticação (token)', false, $e->getMessage() . ' — confira Client ID/Secret, se o certificado é da mesma integração e o ambiente (produção/sandbox).'];
+        // Só o tamanho e o fim do secret gravado, para conferir com o do Inter sem expor o valor.
+        $segredo = (string) descriptografar($conta['inter_client_secret']);
+        $conferir = $segredo === '' ? ' · o Client Secret gravado não abre: digite de novo.'
+            : ' · Client Secret gravado: ' . mb_strlen($segredo) . ' caracteres, termina em "' . mb_substr($segredo, -4) . '"' . (preg_match('/\s/', $segredo) ? ' (TEM ESPAÇO no meio)' : '') . '.';
+        $passos[] = ['Autenticação (token)', false, $e->getMessage() . $conferir . ' Confira Client ID/Secret, se o certificado é da mesma integração e o ambiente (produção/sandbox).'];
         return $passos;
     }
     $conta = contaBancaria($pdo, (int) $conta['id']);

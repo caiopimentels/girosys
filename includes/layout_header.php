@@ -50,6 +50,7 @@ $menus = [
         'itens' => [
             ['Rentabilidade (quanto ganhei)', '/relatorios/rentabilidade.php', 'rentabilidade'],
             ['Pontuação de pagadores e clientes', '/relatorios/pontuacao.php', 'pontuacao'],
+            ['Minha renda (CLT)', '/minha_renda.php', 'minha-renda', true],
         ],
     ],
     'cadastros' => [
