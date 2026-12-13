@@ -133,23 +133,14 @@ require __DIR__ . '/../../includes/layout_header.php';
 
 <form method="post" id="form-operacao" autocomplete="off">
 <div class="row g-4">
-    <div class="col-xl-9">
-        <div class="secao">
-            <div class="secao-titulo"><span class="secao-numero">1</span> Cliente e condições</div>
+    <div class="col-xl-8">
+        <div class="etapa">
+            <div class="etapa-titulo"><span class="etapa-numero">1</span><div><div>Para quem é a operação?</div><div class="etapa-sub">Cliente e a taxa combinada</div></div></div>
             <div class="row g-3">
-                <div class="col-md-5">
+                <div class="col-md-6">
                     <label class="form-label">Cliente *</label>
-                    <input type="text" name="cliente_nome" id="cliente_nome" class="form-control" data-busca-pessoa="cliente" autocomplete="off-busca" required value="<?= e($estado['cliente_nome']) ?>" <?= $estado['cliente_nome'] ? '' : 'autofocus' ?>>
+                    <input type="text" name="cliente_nome" id="cliente_nome" class="form-control" data-busca-pessoa="cliente" autocomplete="off-busca" required placeholder="Digite o nome" value="<?= e($estado['cliente_nome']) ?>" <?= $estado['cliente_nome'] ? '' : 'autofocus' ?>>
                     <div class="small mt-1" id="cliente-info"></div>
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label">CPF/CNPJ <span class="text-muted small">(se novo)</span></label>
-                    <input type="text" name="cliente_documento" class="form-control" inputmode="numeric" autocomplete="off-busca" value="<?= e($estado['cliente_documento']) ?>">
-                </div>
-                <div class="col-md-4">
-                    <label class="form-label">Data base do cálculo *</label>
-                    <input type="date" name="data_base" id="data_base" class="form-control" required value="<?= e($estado['data_base']) ?>">
-                    <div class="form-text">Títulos são trazidos para esta data; os repasses são corrigidos até ela.</div>
                 </div>
                 <div class="col-md-3">
                     <label class="form-label">Taxa (% ao mês) *</label>
@@ -160,32 +151,48 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <div class="form-text" id="taxa-origem"></div>
                 </div>
                 <div class="col-md-3">
-                    <label class="form-label">Dias de compensação</label>
-                    <input type="number" name="dias_compensacao" id="dias_compensacao" class="form-control" min="0" max="30" value="<?= e($estado['dias_compensacao']) ?>">
-                    <div class="form-text">Somados aos dias de cada título.</div>
-                </div>
-                <div class="col-md-6">
-                    <label class="form-label">Conta onde os títulos vão cair</label>
-                    <select name="conta_padrao_id" id="conta_padrao_id" class="form-select"><?= opcoesContas($pdo, idOuNull($estado['conta_padrao_id']), '— escolher em cada título —') ?></select>
-                    <div class="form-text">Vale para os títulos novos; dá para trocar no detalhe de cada um.</div>
+                    <label class="form-label">CPF/CNPJ <span class="text-muted small">(se novo)</span></label>
+                    <input type="text" name="cliente_documento" class="form-control" inputmode="numeric" autocomplete="off-busca" value="<?= e($estado['cliente_documento']) ?>">
                 </div>
             </div>
+            <?php // Ajustes que quase nunca mudam ficam recolhidos, com o valor atual à mostra. ?>
+            <details class="ajustes-operacao mt-3" <?= $estado['data_base'] !== date('Y-m-d') || (int) $estado['dias_compensacao'] > 0 || $estado['conta_padrao_id'] ? 'open' : '' ?>>
+                <summary><i class="bi bi-sliders"></i> <span id="ajustes-resumo">Ajustes</span></summary>
+                <div class="row g-3 mt-1">
+                    <div class="col-md-4">
+                        <label class="form-label">Data base do cálculo *</label>
+                        <input type="date" name="data_base" id="data_base" class="form-control" required value="<?= e($estado['data_base']) ?>">
+                        <div class="form-text">Títulos trazidos e repasses corrigidos até esta data.</div>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">Dias de compensação</label>
+                        <input type="number" name="dias_compensacao" id="dias_compensacao" class="form-control" min="0" max="30" value="<?= e($estado['dias_compensacao']) ?>">
+                        <div class="form-text">Somados aos dias de cada título.</div>
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label">Conta onde os títulos vão cair</label>
+                        <select name="conta_padrao_id" id="conta_padrao_id" class="form-select"><?= opcoesContas($pdo, idOuNull($estado['conta_padrao_id']), '— escolher em cada título —') ?></select>
+                        <div class="form-text">Para os títulos novos.</div>
+                    </div>
+                </div>
+            </details>
         </div>
 
-        <div class="secao">
-            <div class="secao-titulo">
-                <span class="secao-numero">2</span> Títulos recebidos (cheques, boletos, promissórias, depósitos)
-                <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="btn-parcelas" title="Ex.: R$ 3.000 em 3x ou 30 60 90"><i class="bi bi-magic"></i> Lançar parcelas</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-add-titulo"><i class="bi bi-plus-lg"></i> Adicionar título</button>
+        <div class="etapa">
+            <div class="etapa-titulo"><span class="etapa-numero">2</span><div><div>Títulos que o cliente trouxe</div><div class="etapa-sub">Cheques, boletos, promissórias, depósitos</div></div>
+                <div class="ms-auto d-flex gap-2 flex-wrap">
+                    <button type="button" class="pilula" id="btn-parcelas" title="Ex.: R$ 3.000 em 3x ou 30 60 90"><i class="bi bi-magic"></i> Lançar parcelas</button>
+                    <button type="button" class="pilula escura" id="btn-add-titulo"><i class="bi bi-plus-lg"></i> Adicionar título</button>
+                </div>
             </div>
-            <div class="card">
+            <div class="etapa-tabela">
                 <div class="table-responsive">
                     <table class="table mb-0 tabela-titulos" id="tabela-titulos">
                         <thead><tr>
                             <th style="width: 34px;"></th>
-                            <th style="min-width: 160px;">Tipo</th>
-                            <th style="min-width: 165px;">Vencimento</th>
-                            <th style="min-width: 210px;">Valor</th>
+                            <th style="min-width: 125px;">Tipo</th>
+                            <th style="min-width: 140px;">Vencimento</th>
+                            <th style="min-width: 130px;">Valor</th>
                             <th>Pagador · conta</th>
                             <th class="text-end" style="width: 60px;">Dias</th>
                             <th class="text-end" style="width: 105px;">Juros</th>
@@ -203,15 +210,14 @@ require __DIR__ . '/../../includes/layout_header.php';
                     </table>
                 </div>
             </div>
-            <div class="form-text">Clique na linha para preencher o pagador do título, CPF, banco, nº e conta. Pagador em branco = cheque do próprio cliente (vira um cadastro de pagador separado). Enter no valor cria o próximo título; <i class="bi bi-copy"></i> repete com vencimento +30 dias.</div>
+            <div class="form-text mt-2"><i class="bi bi-lightbulb"></i> Clique na linha para o pagador, CPF, banco, nº e conta (pagador em branco = cheque do próprio cliente). <kbd>Enter</kbd> no valor cria o próximo; <i class="bi bi-copy"></i> repete +30 dias.</div>
         </div>
 
-        <div class="secao">
-            <div class="secao-titulo">
-                <span class="secao-numero">3</span> Repasses ao cliente — marque o que esta operação quita
-                <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="btn-marcar-todos"><i class="bi bi-check2-all"></i> Marcar todos</button>
+        <div class="etapa">
+            <div class="etapa-titulo"><span class="etapa-numero">3</span><div><div>Descontar repasses?</div><div class="etapa-sub">Marque o que esta operação quita. Nada marcado = o cliente recebe o líquido todo.</div></div>
+                <button type="button" class="pilula ms-auto" id="btn-marcar-todos"><i class="bi bi-check2-all"></i> Marcar todos</button>
             </div>
-            <div class="card">
+            <div class="etapa-tabela">
                 <div class="table-responsive">
                     <table class="table table-sm mb-0 align-middle tabela-titulos">
                         <thead><tr><th style="width: 34px;"></th><th>Data</th><th>Descrição</th><th>Saiu de</th><th class="text-end">Em aberto</th><th style="width: 150px;">Usar nesta operação</th><th class="text-end">Dias</th><th class="text-end">Juros</th><th class="text-end">Corrigido</th></tr></thead>
@@ -239,19 +245,23 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <div class="col-12 small text-danger" id="na-erro"></div>
                 </div>
             </details>
-            <div class="form-text">Nada marcado = desconto direto: o líquido dos títulos é o que o cliente recebe agora.</div>
         </div>
 
-        <div class="secao">
-            <label class="form-label">Observação</label>
+        <div class="etapa">
+            <label class="form-label">Observação <span class="text-muted">(opcional)</span></label>
             <textarea name="observacao" class="form-control" rows="2"><?= e($estado['observacao']) ?></textarea>
         </div>
     </div>
 
-    <div class="col-xl-3">
+    <div class="col-xl-4">
         <div class="card resumo-operacao">
             <div class="card-body">
-                <div class="secao-titulo mb-2"><i class="bi bi-calculator"></i> Resumo</div>
+                <div class="resumo-destaque">
+                    <div class="kpi-rotulo" id="r-saldo-rotulo">Pagar ao cliente</div>
+                    <div class="saldo-final" id="r-saldo">R$ 0,00</div>
+                    <div class="small text-muted" id="r-saldo-ajuda"></div>
+                    <div class="resumo-lucro">Seu lucro <span id="r-lucro" class="fw-semibold valor-positivo">R$ 0,00</span></div>
+                </div>
                 <div class="linha"><span>Valor dos títulos</span><span id="r-bruto">R$ 0,00</span></div>
                 <div class="linha"><span>(−) Juros / deságio</span><span id="r-juros" class="valor-positivo">R$ 0,00</span></div>
                 <div class="linha total"><span>Líquido dos títulos</span><span id="r-liquido">R$ 0,00</span></div>
@@ -260,13 +270,8 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <div class="linha"><span>(+) Juros dos repasses</span><span id="r-adiant-juros" class="valor-positivo">R$ 0,00</span></div>
                 <div class="linha total"><span>Repasses corrigidos</span><span id="r-adiant-corrigido">R$ 0,00</span></div>
 
-                <div class="mt-3 pt-2 border-top">
-                    <div class="kpi-rotulo" id="r-saldo-rotulo">Pagar ao cliente</div>
-                    <div class="saldo-final" id="r-saldo">R$ 0,00</div>
-                    <div class="small text-muted" id="r-saldo-ajuda"></div>
-                </div>
 
-                <div id="bloco-pagar" class="mt-3">
+                <div id="bloco-pagar" class="mt-3 pt-3 border-top">
                     <div class="small fw-semibold mb-1">O cliente:</div>
                     <div class="form-check">
                         <input type="radio" class="form-check-input" name="pagamento_cliente" id="pagamento-pago" value="pago" <?= $estado['pagamento_cliente'] === 'pago' ? 'checked' : '' ?>>
@@ -297,7 +302,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                     </div>
                 </div>
 
-                <div id="bloco-residual" class="mt-3">
+                <div id="bloco-residual" class="mt-3 pt-3 border-top">
                     <div class="small fw-semibold mb-1">O residual vira:</div>
                     <div class="form-check">
                         <input type="radio" class="form-check-input" name="residual_modo" id="residual-receber" value="receber" <?= $estado['residual_modo'] === 'receber' ? 'checked' : '' ?>>
@@ -310,11 +315,10 @@ require __DIR__ . '/../../includes/layout_header.php';
                     </div>
                 </div>
 
-                <div class="linha mt-3"><span>Lucro da operação</span><span id="r-lucro" class="fw-semibold valor-positivo">R$ 0,00</span></div>
 
                 <div id="bloco-limite" class="mt-2 small"></div>
 
-                <button type="submit" class="btn btn-brand w-100 mt-3"><i class="bi bi-check-lg"></i> Gravar operação</button>
+                <button type="submit" class="btn btn-brand btn-lg w-100 mt-3"><i class="bi bi-check-lg"></i> Gravar operação</button>
                 <div class="form-text text-center">Até gravar, a tela funciona como simulador.</div>
             </div>
         </div>
@@ -372,5 +376,19 @@ window.OPERACAO = <?= json_encode([
 ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) ?>;
 </script>
 <script src="<?= e(assetUrl('/assets/js/operacao.js')) ?>" defer></script>
+<script>
+// Texto do "Ajustes" recolhido: mostra a data base, a compensação e a conta atuais.
+(function () {
+    const base = document.getElementById('data_base'), comp = document.getElementById('dias_compensacao'), conta = document.getElementById('conta_padrao_id');
+    function resumir() {
+        const partes = ['Data base ' + (base.value ? base.value.split('-').reverse().join('/') : '—')];
+        partes.push((parseInt(comp.value, 10) || 0) + ' dia(s) de compensação');
+        partes.push(conta.value ? 'cai em ' + conta.options[conta.selectedIndex].text : 'conta em cada título');
+        document.getElementById('ajustes-resumo').textContent = partes.join(' · ');
+    }
+    [base, comp, conta].forEach((el) => { el.addEventListener('input', resumir); el.addEventListener('change', resumir); });
+    resumir();
+})();
+</script>
 
 <?php require __DIR__ . '/../../includes/layout_footer.php'; ?>

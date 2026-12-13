@@ -183,7 +183,7 @@ $stmt->execute([$id]);
 $restantes = $stmt->fetchAll();
 $status = statusTelaReceber($t);
 
-$pageTitle = ($ehResidual ? 'Residual' : tipoTituloLabel($t['tipo'])) . ' · ' . formatMoney($t['valor']);
+$pageTitle = $t['emitente_nome'] ?: (($ehResidual ? 'Residual' : tipoTituloLabel($t['tipo'])) . ' · ' . formatMoney($t['valor']));
 $pageBreadcrumb = 'Contas a receber' . ($t['operacao_id'] ? ' · operação #' . $t['operacao_id'] : '');
 $activeMenu = 'receber';
 $pageAction = '<a href="/receber/listar.php" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i> Voltar</a>'
@@ -203,58 +203,81 @@ function modoEdicaoTitulo(editar) {
 }
 </script>
 <div style="max-width: 900px;" id="detalhe-titulo" class="<?= !empty($_GET['editar']) && $podeMexer ? 'editando' : '' ?>">
-    <?php // Em cima: o que é o título. ?>
-    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-        <?= badgeStatusAtraso($status, $atualizacao['dias']) ?>
-        <?php if ($t['vezes_devolvido'] > 0): ?><span class="badge text-bg-light">devolvido <?= (int) $t['vezes_devolvido'] ?>×</span><?php endif; ?>
-        <?php if ($t['operacao_id']): ?><a href="/operacoes/ver.php?id=<?= (int) $t['operacao_id'] ?>" class="small">operação #<?= (int) $t['operacao_id'] ?></a><?php endif; ?>
-        <span class="ms-auto d-flex gap-2">
-            <?php if ($podeMexer): ?>
-                <button type="button" class="btn btn-sm btn-outline-secondary so-ver" onclick="modoEdicaoTitulo(true)"><i class="bi bi-pencil"></i> Editar</button>
-                <span class="so-editar small fw-semibold text-muted align-self-center"><i class="bi bi-pencil"></i> Editando o título</span>
+    <?php // Em cima: valor grande, situação e o menu com editar/excluir (no estilo do app do banco). ?>
+    <?php [$corStatus, $textoStatus] = match ($status) {
+        'pendente' => ['azul', $t['data_vencimento'] === date('Y-m-d') ? 'Vence hoje' : 'A receber'],
+        'vencido' => ['amarelo', 'Vencido há ' . $atualizacao['dias'] . ' dia' . ($atualizacao['dias'] > 1 ? 's' : '')],
+        'devolvido' => ['vermelho', 'Devolvido' . ($atualizacao['dias'] > 0 ? ' há ' . $atualizacao['dias'] . ' dia' . ($atualizacao['dias'] > 1 ? 's' : '') : '')],
+        'recebido' => ['verde', 'Recebido'],
+        'renegociado' => ['cinza', 'Renegociado'],
+        'transferido' => ['cinza', 'Devolvido ao cliente'],
+        default => ['cinza', 'Cancelado'],
+    }; ?>
+    <div class="detalhe-topo">
+        <span class="icone-titulo"><i class="bi <?= ['boleto' => 'bi-upc', 'cheque' => 'bi-pen', 'promissoria' => 'bi-file-earmark-text', 'deposito' => 'bi-arrow-down-circle'][$t['tipo']] ?? 'bi-receipt' ?>"></i></span>
+        <div class="flex-grow-1">
+            <div class="detalhe-tipo"><?= e($ehResidual ? 'Residual' : tipoTituloLabel($t['tipo'])) ?><?= $t['numero_titulo'] ? ' · nº ' . e($t['numero_titulo']) : '' ?>
+                <?php if ($t['operacao_id']): ?> · <a href="/operacoes/ver.php?id=<?= (int) $t['operacao_id'] ?>">operação #<?= (int) $t['operacao_id'] ?></a><?php endif; ?></div>
+            <div class="detalhe-valor so-ver"><?= formatMoney($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor']) ?></div>
+            <?php if ($atualizacao['dias'] > 0 && $atualizacao['total'] > $t['valor']): ?>
+                <div class="so-ver"><span class="valor-negativo fw-semibold"><?= formatMoney($atualizacao['total']) ?> atualizado hoje</span></div>
+                <div class="detalhe-memorial so-ver" id="memorial-calculo" data-origem="<?= e($atualizacao['origem']) ?>"><?= memorialAtualizacao($t, $atualizacao, 'hoje') ?></div>
             <?php endif; ?>
-            <?php if ($podeExcluir): ?>
-                <form method="post" class="d-inline so-ver" onsubmit="return confirm('Excluir este título?<?= $t['operacao_id'] && !$ehResidual ? ' Os totais da operação serão recalculados.' : '' ?>');"><input type="hidden" name="acao" value="excluir"><button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i> Excluir</button></form>
+        </div>
+        <div class="d-flex flex-column align-items-end gap-2">
+            <span class="status-pilula <?= $corStatus ?>"><?= e($textoStatus) ?></span>
+            <?php if ($t['vezes_devolvido'] > 0): ?><span class="small text-muted">voltou <?= (int) $t['vezes_devolvido'] ?>×</span><?php endif; ?>
+            <?php if ($podeMexer || $podeExcluir): ?>
+            <div class="dropdown so-ver">
+                <button type="button" class="menu-linha" data-bs-toggle="dropdown" title="Mais opções"><i class="bi bi-three-dots-vertical"></i></button>
+                <div class="dropdown-menu dropdown-menu-end">
+                    <?php if ($podeMexer): ?><button type="button" class="dropdown-item" onclick="modoEdicaoTitulo(true)"><i class="bi bi-pencil me-2"></i>Editar dados do título</button><?php endif; ?>
+                    <?php if ($podeExcluir): ?>
+                        <form method="post" onsubmit="return confirm('Excluir este título?<?= $t['operacao_id'] && !$ehResidual ? ' Os totais da operação serão recalculados.' : '' ?>');"><input type="hidden" name="acao" value="excluir"><button class="dropdown-item text-danger"><i class="bi bi-trash me-2"></i>Excluir</button></form>
+                    <?php endif; ?>
+                </div>
+            </div>
             <?php endif; ?>
-        </span>
+            <span class="so-editar small fw-semibold text-muted"><i class="bi bi-pencil"></i> Editando</span>
+        </div>
     </div>
+
     <div class="so-ver">
-    <div class="row g-2 mb-2">
-        <div class="col-6 col-md-3"><div class="kpi-rotulo">Valor</div><div class="fw-semibold text-num"><?= formatMoney($t['valor']) ?></div></div>
-        <div class="col-6 col-md-3"><div class="kpi-rotulo">Vencimento</div><div class="fw-semibold <?= $status === 'vencido' ? 'valor-negativo' : '' ?>"><?= formatDate($t['data_vencimento']) ?></div></div>
-        <div class="col-6 col-md-3"><div class="kpi-rotulo">Pagador</div><div class="fw-semibold"><?php if ($t['emitente_id']): ?><a href="/pessoas/form.php?id=<?= (int) $t['emitente_id'] ?>&tab=titulos" class="text-reset"><?= e($t['emitente_nome']) ?></a><?php else: ?>-<?php endif; ?></div></div>
-        <div class="col-6 col-md-3"><div class="kpi-rotulo">Cliente</div><div class="fw-semibold"><?php if ($t['cliente_nome']): ?><a href="/pessoas/form.php?id=<?= (int) $t['cliente_id'] ?>" class="text-reset"><?= e($t['cliente_nome']) ?></a><?php else: ?>-<?php endif; ?></div></div>
+    <?php // Os dados em lista (rótulo à esquerda, valor à direita). ?>
+    <div class="detalhe-dados">
+        <div class="detalhe-linha">
+            <span>Pagador</span>
+            <div>
+                <?php if ($t['emitente_id']): ?><a href="/pessoas/form.php?id=<?= (int) $t['emitente_id'] ?>&tab=titulos" class="text-reset fw-semibold"><?= e($t['emitente_nome']) ?></a><?php else: ?>-<?php endif; ?>
+                <?php if ($t['emitente_documento']): ?><div class="small text-muted"><?= e(documentoFormatado($t['emitente_documento'])) ?></div><?php endif; ?>
+                <?php if ($historico && $historico['em_dia'] + $historico['com_atraso'] + $historico['devolvidos'] + $historico['vencidos'] > 0): ?>
+                    <div class="small mt-1 d-flex flex-wrap gap-2 align-items-center justify-content-end">
+                        <?= badgeClassificacao($historico['classificacao'], $historico['pontos']) ?>
+                        <span class="text-muted"><?= $historico['total'] ?> título(s) · <span class="valor-positivo"><?= $historico['em_dia'] ?> em dia</span> · <?= $historico['com_atraso'] ?> com atraso<?= $historico['devolvidos'] ? ' · <span class="valor-negativo">' . $historico['devolvidos'] . ' devolvido(s)</span>' : '' ?><?= $historico['vencidos'] ? ' · ' . $historico['vencidos'] . ' vencido(s) em aberto' : '' ?></span>
+                    </div>
+                <?php endif; ?>
+            </div>
+        </div>
+        <div class="detalhe-linha"><span>Cliente</span><div><?php if ($t['cliente_nome']): ?><a href="/pessoas/form.php?id=<?= (int) $t['cliente_id'] ?>" class="text-reset"><?= e($t['cliente_nome']) ?></a><?php else: ?>-<?php endif; ?></div></div>
+        <div class="detalhe-linha"><span>Vencimento</span><div class="<?= $status === 'vencido' ? 'valor-negativo fw-semibold' : '' ?>"><?= formatDate($t['data_vencimento']) ?></div></div>
+        <div class="detalhe-linha"><span>Cai na conta</span><div><?= e($t['conta_destino_nome'] ?? 'não definida') ?></div></div>
+        <?php if ($t['banco_titulo'] || $t['boleto_nosso_numero']): ?>
+        <div class="detalhe-linha"><span><?= $t['boleto_nosso_numero'] ? 'Nosso número' : 'Banco' ?></span><div class="text-num"><?= e(implode(' · ', array_filter([$t['banco_titulo'], $t['boleto_nosso_numero']]))) ?></div></div>
+        <?php endif; ?>
+        <?php if ($t['descricao']): ?><div class="detalhe-linha"><span>Descrição</span><div><?= e($t['descricao']) ?></div></div><?php endif; ?>
+        <?php if ($t['observacao']): ?><div class="detalhe-linha"><span>Observação</span><div><?= nl2br(e($t['observacao'])) ?></div></div><?php endif; ?>
+        <?php if ($t['status'] === 'recebido'): ?>
+        <div class="detalhe-linha"><span>Recebido</span><div class="valor-positivo fw-semibold"><?= formatMoney($t['valor_recebido']) ?> em <?= formatDate($t['data_recebimento']) ?> · <?= e($t['conta_recebimento_nome']) ?><?= $t['acrescimo'] > 0 ? '<div class="small fw-normal">inclui ' . formatMoney($t['acrescimo']) . ' de juros/multa</div>' : '' ?></div></div>
+        <?php endif; ?>
+        <?php if ($t['devolvido_em']): ?><div class="detalhe-linha"><span>Devolução</span><div class="valor-negativo"><?= e($t['motivo_devolucao'] ?: formatDate($t['devolvido_em'])) ?></div></div><?php endif; ?>
     </div>
-    <div class="small text-muted mb-3">
-        <?= e(implode(' · ', array_filter([
-            $t['descricao'],
-            trim($t['banco_titulo'] . ' ' . ($t['numero_titulo'] ? 'nº ' . $t['numero_titulo'] : '')),
-            'cai em ' . ($t['conta_destino_nome'] ?? '— conta não definida'),
-        ]))) ?>
-        <?php if ($t['status'] === 'recebido'): ?><div class="valor-positivo fw-semibold mt-1">Recebido <?= formatMoney($t['valor_recebido']) ?> em <?= formatDate($t['data_recebimento']) ?> · <?= e($t['conta_recebimento_nome']) ?><?= $t['acrescimo'] > 0 ? ' (inclui ' . formatMoney($t['acrescimo']) . ' de juros/multa)' : '' ?></div><?php endif; ?>
-        <?php if ($t['devolvido_em']): ?><div class="valor-negativo mt-1">Devolução: <?= e($t['motivo_devolucao'] ?: formatDate($t['devolvido_em'])) ?></div><?php endif; ?>
+    <div class="small mb-3">
         <?php if ($t['renegociado_em_id']): ?><div class="fw-semibold mt-1">Renegociado — substituído pelos títulos da <a href="/receber/renegociar.php?id=<?= (int) $t['renegociado_em_id'] ?>">renegociação #<?= (int) $t['renegociado_em_id'] ?></a></div><?php endif; ?>
-        <?php if ($t['renegociacao_id']): ?><div class="small mt-1">Veio da <a href="/receber/renegociar.php?id=<?= (int) $t['renegociacao_id'] ?>">renegociação #<?= (int) $t['renegociacao_id'] ?></a></div><?php endif; ?>
+        <?php if ($t['renegociacao_id']): ?><div class="mt-1">Veio da <a href="/receber/renegociar.php?id=<?= (int) $t['renegociacao_id'] ?>">renegociação #<?= (int) $t['renegociacao_id'] ?></a></div><?php endif; ?>
         <?php if ($t['status'] === 'transferido'): ?><div class="fw-semibold mt-1">Devolvido para o cliente em <?= formatDate($t['data_recebimento']) ?> · virou repasse de <?= formatMoney($t['valor_recebido']) ?> em aberto de <?= e($t['cliente_nome']) ?></div><?php endif; ?>
-        <?php if ($t['observacao']): ?><div class="mt-1"><?= nl2br(e($t['observacao'])) ?></div><?php endif; ?>
         <?php if ($t['restante_de_id']): ?><div class="mt-1"><i class="bi bi-link-45deg"></i> Restante do <a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['restante_de_id'] ?>')">título #<?= (int) $t['restante_de_id'] ?></a></div><?php endif; ?>
         <?php foreach ($restantes as $rest): ?><div class="mt-1"><i class="bi bi-link-45deg"></i> Restante de <?= formatMoney($rest['valor']) ?> no <a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $rest['id'] ?>')">título #<?= (int) $rest['id'] ?></a> · <?= e(statusTelaReceber($rest) === 'recebido' ? 'recebido' : 'em aberto') ?></div><?php endforeach; ?>
     </div>
-
-    <?php if ($atualizacao['dias'] > 0 && $atualizacao['total'] > $t['valor']): ?>
-    <div class="alert alert-danger py-2 small" id="memorial-calculo" data-origem="<?= e($atualizacao['origem']) ?>"><?= memorialAtualizacao($t, $atualizacao, 'hoje') ?></div>
-    <?php endif; ?>
-
-    <?php if ($historico && $historico['em_dia'] + $historico['com_atraso'] + $historico['devolvidos'] + $historico['vencidos'] > 0): ?>
-    <div class="card mb-3"><div class="card-body py-2 d-flex flex-wrap gap-3 align-items-center small">
-        <span class="text-muted">Como <?= e($t['emitente_nome']) ?> paga:</span> <?= badgeClassificacao($historico['classificacao'], $historico['pontos']) ?>
-        <span><strong><?= $historico['total'] ?></strong> título(s)</span>
-        <span class="valor-positivo"><strong><?= $historico['em_dia'] ?></strong> em dia</span>
-        <span><strong><?= $historico['com_atraso'] ?></strong> com atraso</span>
-        <span class="valor-negativo"><strong><?= $historico['devolvidos'] ?></strong> devolvido(s)</span>
-        <span><strong><?= $historico['vencidos'] ?></strong> vencido(s) em aberto</span>
-    </div></div>
-    <?php endif; ?>
 
     <?php // Boleto pelo Banco Inter (com Pix): emitir, linha digitável, PDF, consultar, cancelar. ?>
     <?php $contasBoleto = contasInter($pdo); $temBoleto = $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true); ?>
@@ -372,8 +395,8 @@ function modoEdicaoTitulo(editar) {
     <?php // Embaixo: o recebimento. ?>
     <?php if (in_array($t['status'], ['pendente', 'devolvido'], true)): ?>
     <div class="secao">
-        <div class="secao-titulo"><i class="bi bi-wallet2"></i> Recebimento</div>
-        <div class="card"><div class="card-body">
+        <div class="card caixa-receber"><div class="card-body">
+            <div class="caixa-receber-titulo"><i class="bi bi-wallet2"></i> Receber este título</div>
             <?php // Valor sugerido = atualizado até a data do recebimento (muda junto com a data). ?>
             <form method="post" id="form-receber" data-hoje="<?= date('Y-m-d') ?>" data-valor="<?= e((string) $t['valor']) ?>" data-vencimento="<?= e($t['data_vencimento']) ?>"
                   data-multa="<?= e((string) $atualizacao['multa_percent']) ?>" data-juros="<?= e((string) $atualizacao['juros_mes']) ?>">
@@ -442,12 +465,13 @@ function modoEdicaoTitulo(editar) {
             })();
             </script>
             <?php // Não pagou: marcar devolvido (de novo, se reapresentado) ou devolver para o cliente. ?>
-            <div class="d-flex flex-wrap gap-3 mt-3 small">
-                <a href="#" class="text-danger" onclick="event.preventDefault(); this.closest('.card-body').querySelector('.bloco-devolver').classList.toggle('d-none');">
-                    <i class="bi bi-x-octagon"></i> <?= $t['status'] === 'devolvido' ? 'Voltou de novo (reapresentado)' : 'Voltou / não pagou' ?></a>
+            <div class="d-flex flex-wrap gap-2 mt-3 pt-3 border-top">
+                <span class="small text-muted align-self-center me-1">Não pagou?</span>
+                <button type="button" class="pilula py-0" style="height: 34px; font-size: .82rem;" onclick="this.closest('.card-body').querySelector('.bloco-devolver').classList.toggle('d-none');">
+                    <i class="bi bi-x-octagon text-danger"></i> <?= $t['status'] === 'devolvido' ? 'Voltou de novo (reapresentado)' : 'Voltou / devolvido' ?></button>
                 <?php if ($t['cliente_id']): ?>
-                <a href="#" onclick="event.preventDefault(); this.closest('.card-body').querySelector('.bloco-cliente').classList.toggle('d-none');">
-                    <i class="bi bi-arrow-return-left"></i> Devolver para o cliente</a>
+                <button type="button" class="pilula py-0" style="height: 34px; font-size: .82rem;" onclick="this.closest('.card-body').querySelector('.bloco-cliente').classList.toggle('d-none');">
+                    <i class="bi bi-arrow-return-left"></i> Devolver para o cliente</button>
                 <?php endif; ?>
             </div>
             <form method="post" class="mt-2 bloco-devolver d-none" onsubmit="return confirm('Marcar como devolvido?');">

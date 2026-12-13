@@ -10,10 +10,33 @@ $tipo = $_GET['tipo'] ?? '';
 $boleto = in_array($_GET['boleto'] ?? '', ['a_registrar', 'registrados'], true) ? $_GET['boleto'] : '';
 [$de, $ate] = periodoFiltro();
 
-$where = ['1=1'];
+// Filtros que valem para a lista e para a faixa de totais por situação.
+$filtros = ['1=1'];
 $params = [];
+if ($busca !== '') {
+    $filtros[] = '(e.nome LIKE ? OR e.documento LIKE ? OR cl.nome LIKE ? OR r.numero_titulo LIKE ? OR r.boleto_nosso_numero LIKE ? OR r.descricao LIKE ?)';
+    // CPF/CNPJ digitado com ou sem pontuação (no cadastro fica só número).
+    $doc = preg_match('/^[\d.\-\/ ]+$/', $busca) ? preg_replace('/\D/', '', $busca) : $busca;
+    array_push($params, "%{$busca}%", "%{$doc}%", "%{$busca}%", "%{$busca}%", "%{$busca}%", "%{$busca}%");
+}
+if ($contaId) {
+    $filtros[] = 'COALESCE(r.conta_recebimento_id, r.conta_destino_id) = ?';
+    $params[] = $contaId;
+}
+if ($tipo !== '' && array_key_exists($tipo, tiposTitulo(true))) {
+    $filtros[] = 'r.tipo = ?';
+    $params[] = $tipo;
+}
+if ($boleto === 'a_registrar') {
+    $filtros[] = sqlBoletoARegistrar($pdo);
+} elseif ($boleto === 'registrados') {
+    $filtros[] = "(r.boleto_nosso_numero IS NOT NULL OR (r.boleto_codigo IS NOT NULL AND r.boleto_situacao NOT IN ('CANCELADO', 'EXPIRADO')))";
+}
+$paramsFiltros = $params;
+$where = $filtros;
 match ($situacao) {
     'abertos' => $where[] = "r.status IN ('pendente', 'devolvido')",
+    'a_vencer' => $where[] = "r.status = 'pendente' AND r.data_vencimento >= CURDATE()",
     'vencidos' => $where[] = "r.status = 'pendente' AND r.data_vencimento < CURDATE()",
     'devolvidos' => $where[] = "r.status = 'devolvido'",
     'recebidos' => $where[] = "r.status = 'recebido'",
@@ -22,23 +45,6 @@ match ($situacao) {
     'renegociados' => $where[] = "r.status = 'renegociado'",
     default => null,
 };
-if ($busca !== '') {
-    $where[] = '(e.nome LIKE ? OR cl.nome LIKE ? OR r.numero_titulo LIKE ? OR r.boleto_nosso_numero LIKE ? OR r.descricao LIKE ?)';
-    array_push($params, "%{$busca}%", "%{$busca}%", "%{$busca}%", "%{$busca}%", "%{$busca}%");
-}
-if ($contaId) {
-    $where[] = 'COALESCE(r.conta_recebimento_id, r.conta_destino_id) = ?';
-    $params[] = $contaId;
-}
-if ($tipo !== '' && array_key_exists($tipo, tiposTitulo(true))) {
-    $where[] = 'r.tipo = ?';
-    $params[] = $tipo;
-}
-if ($boleto === 'a_registrar') {
-    $where[] = sqlBoletoARegistrar($pdo);
-} elseif ($boleto === 'registrados') {
-    $where[] = "(r.boleto_nosso_numero IS NOT NULL OR (r.boleto_codigo IS NOT NULL AND r.boleto_situacao NOT IN ('CANCELADO', 'EXPIRADO')))";
-}
 // Imprimir / planilha só dos marcados na tela (ids[]); sem marcação, tudo o que está filtrado.
 $idsMarcados = array_values(array_unique(array_filter(array_map('intval', (array) ($_GET['ids'] ?? [])))));
 if ($idsMarcados && (isset($_GET['imprimir']) || isset($_GET['csv']))) {
@@ -80,37 +86,31 @@ foreach (array_unique(array_filter(array_column($titulos, 'emitente_id'))) as $e
     $classificacoes[$eid] = [$h['classificacao'], $h['pontos']];
 }
 
-$vencidos = array_filter($titulos, fn ($t) => statusTelaReceber($t) === 'vencido' || $t['status'] === 'devolvido');
-$informacoes = [
-    ['Títulos na página', count($titulos), ''],
-    ['Total da página', formatMoney($total), ''],
-    ['Atualizado hoje (com juros/multa)', formatMoney($totalAtualizado), $totalAtualizado > $total + 0.004 ? 'valor-negativo' : ''],
-    ['Vencidos / devolvidos', count($vencidos) . ' · ' . formatMoney(array_sum(array_map(fn ($t) => $atualizacoes[$t['id']]['total'], $vencidos))), $vencidos ? 'valor-negativo' : ''],
-];
-$somasSelecao = ['valor' => 'Valor', 'atualizado' => 'Atualizado hoje'];
-$acoesLaterais = [['Receber selecionados', 'bi-check2-all', 'abrirBaixaLote()'], ['Renegociar selecionados', 'bi-arrow-left-right', 'renegociarSelecionados()']];
-// Imprimir / Planilha: com títulos marcados, levam só eles (ver abrirComSelecao no fim da página).
-$acoesListagem = [
-    ['Imprimir', 'bi-printer', "abrirComSelecao({imprimir: 1}, true)"],
-    ['Imprimir agrupado por pagador', 'bi-people', "abrirComSelecao({imprimir: 1, agrupar: 'pagador'}, true)"],
-    //['Planilha (Excel)', 'bi-filetype-csv', "abrirComSelecao({csv: 1}, false)"],
-    //['Atualizar pela planilha', 'bi-upload', "location.href='/receber/atualizar_planilha.php'"],
-];
+// Faixa de totais por situação (como a do Inter): mesmos filtros da tela,
+// menos a aba. O período filtra o vencimento; o recebido, a data do
+// recebimento (sem período, o recebido é o do mês).
+$hoje = date('Y-m-d');
+$condData = fn (string $campo, ?string $de, ?string $ate) => ($de ? " AND {$campo} >= " . $pdo->quote($de) : '') . ($ate ? " AND {$campo} <= " . $pdo->quote($ate) : '');
+$deRec = $de ?: ($ate ? null : date('Y-m-01'));
+$stmt = $pdo->prepare("SELECT
+        SUM(r.status = 'pendente' AND r.data_vencimento >= CURDATE()" . $condData('r.data_vencimento', $de, $ate) . ") AS a_vencer_qtd,
+        SUM(CASE WHEN r.status = 'pendente' AND r.data_vencimento >= CURDATE()" . $condData('r.data_vencimento', $de, $ate) . " THEN r.valor END) AS a_vencer,
+        SUM(r.status = 'pendente' AND r.data_vencimento < CURDATE()" . $condData('r.data_vencimento', $de, $ate) . ") AS vencidos_qtd,
+        SUM(CASE WHEN r.status = 'pendente' AND r.data_vencimento < CURDATE()" . $condData('r.data_vencimento', $de, $ate) . " THEN r.valor END) AS vencidos,
+        SUM(r.status = 'devolvido'" . $condData('r.data_vencimento', $de, $ate) . ") AS devolvidos_qtd,
+        SUM(CASE WHEN r.status = 'devolvido'" . $condData('r.data_vencimento', $de, $ate) . " THEN r.valor END) AS devolvidos,
+        SUM(r.status = 'recebido'" . $condData('r.data_recebimento', $deRec, $ate) . ") AS recebidos_qtd,
+        SUM(CASE WHEN r.status = 'recebido'" . $condData('r.data_recebimento', $deRec, $ate) . " THEN r.valor_recebido END) AS recebidos
+    FROM contas_receber r
+    LEFT JOIN pessoas e ON e.id = r.emitente_id
+    LEFT JOIN pessoas cl ON cl.id = r.cliente_id
+    WHERE " . implode(' AND ', $filtros));
+$stmt->execute($paramsFiltros);
+$resumoStatus = $stmt->fetch();
 
-/*
-if (usuarioTemPermissao('baixar_receber')) {
-    $acoesListagem[] = ['Importar planilha do banco', 'bi-file-earmark-spreadsheet', "location.href='/receber/importar_banco.php'"];
-}
-*/
-
-$acoesListagem[] = ['Lançamento avulso', 'bi-plus-lg', "location.href='/receber/form.php'"];
 // Boleto: só para quem pode emitir e se algum tipo registra boleto (Cadastros › Tipos de recebimento).
 $podeBoleto = usuarioTemPermissao('emitir_boleto') && tiposComBoleto($pdo);
-if ($podeBoleto) {
-    $acoesLaterais[] = ['Registrar boleto dos selecionados', 'bi-upc-scan', 'abrirRegistroBoletos()'];
-}
 $contasBoleto = $podeBoleto ? contasInter($pdo) : [];
-array_push($acoesLaterais, ...$acoesListagem);
 
 // Planilha (CSV para o Excel) com tudo o que está filtrado na tela.
 if (isset($_GET['csv'])) {
@@ -264,92 +264,222 @@ if (isset($_GET['imprimir'])) {
 $pageTitle = 'Contas a receber';
 $pageBreadcrumb = 'Financeiro';
 $activeMenu = 'receber';
-$pageAction = ''
+$pageAction = '<a href="/receber/form.php" class="btn btn-outline-secondary"><i class="bi bi-plus-lg"></i> Lançamento avulso</a>'
     . '<a href="/operacoes/form.php" class="btn btn-brand"><i class="bi bi-calculator"></i> Nova operação</a>';
+
+// Endereço desta tela trocando alguns parâmetros (null tira o parâmetro).
+$urlCom = function (array $mudar): string {
+    $q = array_diff_key($_GET, ['ids' => 1, 'imprimir' => 1, 'csv' => 1, 'agrupar' => 1]);
+    foreach ($mudar as $k => $v) {
+        if ($v === null || $v === '') {
+            unset($q[$k]);
+        } else {
+            $q[$k] = $v;
+        }
+    }
+    return '/receber/listar.php' . ($q ? '?' . http_build_query($q) : '');
+};
+$abas = ['abertos' => 'Em aberto', 'a_vencer' => 'A vencer', 'vencidos' => 'Vencidos', 'devolvidos' => 'Devolvidos', 'recebidos' => 'Recebidos', 'todos' => 'Todos'];
+$abasMais = ['renegociados' => 'Renegociados', 'transferidos' => 'Devolvidos ao cliente', 'cancelados' => 'Cancelados'];
+$filtrosAtivos = array_filter([
+    'busca' => $busca !== '' ? 'Busca: ' . $busca : null,
+    'tipo' => $tipo !== '' ? 'Tipo: ' . tipoTituloLabel($tipo) : null,
+    'conta' => $contaId ? 'Conta: ' . $pdo->query('SELECT nome FROM contas_bancarias WHERE id = ' . (int) $contaId)->fetchColumn() : null,
+    'boleto' => $boleto ? ($boleto === 'a_registrar' ? 'Boleto a registrar' : 'Boleto registrado') : null,
+    'periodo' => $de || $ate ? ($situacao === 'recebidos' ? 'Recebido' : 'Vencimento') . ': ' . ($de ? formatDate($de) : 'início') . ' a ' . ($ate ? formatDate($ate) : 'fim') : null,
+]);
+$iconesTipo = ['boleto' => 'bi-upc', 'cheque' => 'bi-pen', 'promissoria' => 'bi-file-earmark-text', 'deposito' => 'bi-arrow-down-circle'];
+// Situação de cada título em pílula colorida: [cor, texto].
+$pilula = function (array $t, int $dias) use ($hoje): array {
+    return match (statusTelaReceber($t)) {
+        'pendente' => ['azul', $t['data_vencimento'] === $hoje ? 'Vence hoje' : 'A receber'],
+        'vencido' => ['amarelo', 'Vencido há ' . $dias . ' dia' . ($dias > 1 ? 's' : '')],
+        'devolvido' => ['vermelho', 'Devolvido' . ($dias > 0 ? ' há ' . $dias . ' dia' . ($dias > 1 ? 's' : '') : '')],
+        'recebido' => ['verde', 'Recebido'],
+        'renegociado' => ['cinza', 'Renegociado'],
+        'transferido' => ['cinza', 'Devolvido ao cliente'],
+        default => ['cinza', 'Cancelado'],
+    };
+};
 require __DIR__ . '/../../includes/layout_header.php';
 ?>
 
-<div class="pedidos-layout"><div class="pedidos-conteudo">
-<div class="filtros">
-    <form method="get">
-        <select name="situacao" class="form-select form-select-sm" style="width: 150px;">
-            <?php foreach (['abertos' => 'Em aberto', 'vencidos' => 'Vencidos', 'devolvidos' => 'Devolvidos', 'recebidos' => 'Recebidos', 'transferidos' => 'Devolvidos ao cliente', 'renegociados' => 'Renegociados', 'cancelados' => 'Cancelados', 'todos' => 'Todos'] as $k => $v): ?>
-                <option value="<?= $k ?>" <?= $situacao === $k ? 'selected' : '' ?>><?= $v ?></option>
+<nav class="lista-abas">
+    <?php foreach ($abas as $k => $v): ?>
+        <a href="<?= e($urlCom(['situacao' => $k])) ?>" class="<?= $situacao === $k ? 'ativa' : '' ?>"><?= $v ?></a>
+    <?php endforeach; ?>
+    <div class="dropdown">
+        <button type="button" class="<?= isset($abasMais[$situacao]) ? 'ativa' : '' ?>" data-bs-toggle="dropdown"><?= e($abasMais[$situacao] ?? 'Mais') ?> <i class="bi bi-chevron-down small"></i></button>
+        <div class="dropdown-menu">
+            <?php foreach ($abasMais as $k => $v): ?><a class="dropdown-item" href="<?= e($urlCom(['situacao' => $k])) ?>"><?= $v ?></a><?php endforeach; ?>
+        </div>
+    </div>
+</nav>
+
+<form method="get" id="form-filtros">
+    <input type="hidden" name="situacao" value="<?= e($situacao) ?>">
+    <div class="lista-topo">
+        <label class="busca-pilula mb-0">
+            <i class="bi bi-search"></i>
+            <input type="search" name="busca" value="<?= e($busca) ?>" placeholder="Pesquisar pagador, CPF/CNPJ, cliente ou nº">
+        </label>
+        <div class="ms-auto d-flex flex-wrap gap-2 justify-content-end">
+            <button type="button" class="pilula" data-bs-toggle="collapse" data-bs-target="#painel-filtros">Filtros <i class="bi bi-funnel"></i></button>
+            <?php foreach ($filtrosAtivos as $k => $rotulo): ?>
+                <a class="pilula escura" href="<?= e($urlCom($k === 'periodo' ? ['de' => null, 'ate' => null] : [$k => null])) ?>" title="Tirar este filtro"><?= e($rotulo) ?> <i class="bi bi-x"></i></a>
             <?php endforeach; ?>
-        </select>
-        <select name="tipo" class="form-select form-select-sm" style="width: 150px;">
-            <option value="">Todos os tipos</option>
-            <?php foreach (tiposTitulo(true) as $k => $v): ?><option value="<?= $k ?>" <?= $tipo === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?>
-        </select>
-        <select name="conta" class="form-select form-select-sm" style="width: 170px;"><?= opcoesContas($pdo, $contaId, 'Todas as contas') ?></select>
-        <select name="boleto" class="form-select form-select-sm" style="width: 160px;" title="Boleto no banco">
-            <?php foreach (['' => 'Boleto: todos', 'a_registrar' => 'Boleto a registrar', 'registrados' => 'Boleto registrado'] as $k => $v): ?><option value="<?= $k ?>" <?= $boleto === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?>
-        </select>
-        <input type="text" name="busca" class="form-control form-control-sm" placeholder="Pagador, cliente ou nº" value="<?= e($busca) ?>" style="width: 200px;">
-        <?php $dataInicio = $de; $dataFim = $ate; $periodoRotulo = $situacao === 'recebidos' ? 'Recebido' : 'Vencimento'; require __DIR__ . '/../../includes/filtro_periodo.php'; ?>
-        <button class="btn btn-sm btn-outline-secondary" type="submit"><i class="bi bi-search"></i> Filtrar</button>
-    </form>
-    <span class="ms-auto text-muted small"><?= count($titulos) ?> título(s) · <strong><?= formatMoney($total) ?></strong><?php if ($totalAtualizado > $total + 0.004): ?> · atualizado hoje <strong class="valor-negativo"><?= formatMoney($totalAtualizado) ?></strong><?php endif; ?></span>
+        </div>
+    </div>
+    <div class="collapse" id="painel-filtros">
+        <div class="painel-filtros d-flex flex-wrap align-items-end gap-3">
+            <div><label class="form-label">Tipo</label>
+                <select name="tipo" class="form-select form-select-sm">
+                    <option value="">Todos</option>
+                    <?php foreach (tiposTitulo(true) as $k => $v): ?><option value="<?= $k ?>" <?= $tipo === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?>
+                </select></div>
+            <div><label class="form-label">Conta</label><select name="conta" class="form-select form-select-sm"><?= opcoesContas($pdo, $contaId, 'Todas') ?></select></div>
+            <div><label class="form-label">Boleto no banco</label>
+                <select name="boleto" class="form-select form-select-sm">
+                    <?php foreach (['' => 'Todos', 'a_registrar' => 'A registrar', 'registrados' => 'Registrado'] as $k => $v): ?><option value="<?= $k ?>" <?= $boleto === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?>
+                </select></div>
+            <div><label class="form-label"><?= $situacao === 'recebidos' ? 'Recebido em' : 'Vencimento' ?></label>
+                <?php $dataInicio = $de; $dataFim = $ate; $periodoRotulo = ''; require __DIR__ . '/../../includes/filtro_periodo.php'; ?></div>
+            <div class="ms-auto d-flex gap-2">
+                <a href="<?= e($urlCom(['tipo' => null, 'conta' => null, 'boleto' => null, 'de' => null, 'ate' => null, 'busca' => null])) ?>" class="btn btn-sm btn-outline-secondary">Limpar</a>
+                <button class="btn btn-sm btn-brand">Aplicar</button>
+            </div>
+        </div>
+    </div>
+</form>
+
+<div class="resumo-status">
+    <?php foreach ([
+        ['a_vencer', 'azul', 'A vencer', 'a_vencer', [], 'Pendentes que ainda não venceram'],
+        ['vencidos', 'amarelo', 'Vencido', 'vencidos', [], 'Pendentes com vencimento passado (valor original)'],
+        ['devolvidos', 'vermelho', 'Devolvido', 'devolvidos', [], 'Cheques/boletos que voltaram'],
+        ['recebidos', 'verde', $de || $ate ? 'Recebido no período' : 'Recebido no mês', 'recebidos', $de || $ate ? [] : ['de' => $deRec, 'ate' => $hoje], 'Quanto entrou'],
+    ] as [$chave, $cor, $rotulo, $aba, $extra, $dica]): ?>
+        <a href="<?= e($urlCom(['situacao' => $aba] + $extra)) ?>" class="<?= $situacao === $aba ? 'ativo' : '' ?>" title="<?= e($dica) ?>">
+            <div class="resumo-rotulo"><span class="ponto <?= $cor ?>"></span> <?= e($rotulo) ?></div>
+            <div class="resumo-valor"><?= formatMoney((float) $resumoStatus[$chave]) ?></div>
+            <div class="resumo-qtd"><?= (int) $resumoStatus[$chave . '_qtd'] ?> título(s)</div>
+        </a>
+    <?php endforeach; ?>
 </div>
 
-<div class="card">
-    <div class="table-responsive">
-        <table class="table table-hover mb-0 align-middle">
-            <thead><tr><th style="width: 32px;"><input type="checkbox" class="form-check-input selecao-todos" title="Marcar todos"></th><th>Vencimento</th><th>Tipo<div class="small text-muted fw-normal">Conta</div></th><th>Pagador<div class="small text-muted fw-normal">Cliente</div></th><th>Nº</th><th class="text-end">Valor<div class="small text-muted fw-normal">Atualizado hoje</div></th><th>Situação</th><th></th></tr></thead>
-            <tbody>
-            <?php if (!$titulos): ?>
-                <tr><td colspan="8" class="text-center text-muted py-4">Nada por aqui.</td></tr>
-            <?php endif; ?>
-            <?php foreach ($titulos as $t): ?>
-                <?php $podeExcluir = in_array($t['status'], ['pendente', 'devolvido', 'cancelado'], true) && (!$t['vezes_devolvido'] || $t['status'] === 'cancelado'); ?>
-                <tr class="cursor-pointer" data-detalhe="/receber/baixar.php?id=<?= (int) $t['id'] ?>">
-                    <td><input type="checkbox" class="form-check-input selecao-item" value="<?= (int) $t['id'] ?>"
-                        data-valor="<?= e((string) ($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor'])) ?>"
-                        data-atualizado="<?= e((string) ($t['status'] === 'recebido' ? $t['valor_recebido'] : $atualizacoes[$t['id']]['total'])) ?>"
-                        data-aberto="<?= in_array($t['status'], ['pendente', 'devolvido'], true) ? 1 : 0 ?>"
-                        data-boleto="<?= $podeBoleto && !motivoNaoRegistrarBoleto($pdo, $t) ? 1 : 0 ?>"></td>
-                    <td class="text-num <?= statusTelaReceber($t) === 'vencido' ? 'valor-negativo fw-semibold' : '' ?>"><?= formatDate($t['data_vencimento']) ?></td>
-                    <?php $at = $atualizacoes[$t['id']]; $pagador = $t['emitente_nome'] ?? $t['descricao'] ?? '-'; ?>
-                    <td><?= e(tipoTituloLabel($t['tipo'])) ?><?php if ($t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true)): ?> <i class="bi bi-upc-scan text-muted" title="Boleto Inter: <?= e(rotuloSituacaoBoleto($t['boleto_situacao'])) ?>"></i><?php endif; ?><div class="small text-muted text-truncate" style="max-width: 150px;"><?= e($t['conta_nome'] ?? '—') ?></div></td>
-                    <td>
-                        <div class="d-flex align-items-center gap-1">
-                            <span class="text-truncate" style="max-width: 300px;" title="<?= e($pagador) ?>"><?= e($pagador) ?></span>
-                            <?php if (isset($classificacoes[$t['emitente_id']]) && $classificacoes[$t['emitente_id']] !== 'bom' && $classificacoes[$t['emitente_id']] !== 'sem_historico'): ?>
-                                <?= badgeClassificacao(...$classificacoes[$t['emitente_id']]) ?>
-                            <?php endif; ?>
-                        </div>
-                        <div class="small text-muted text-truncate" style="max-width: 300px;"><?= $t['cliente_nome'] ? e($t['cliente_nome']) : '-' ?></div>
-                    </td>
-                    <td><?= e($t['numero_titulo']) ?: ($t['boleto_nosso_numero'] ? '' : '-') ?><?php if ($t['boleto_nosso_numero'] && $t['boleto_nosso_numero'] !== $t['numero_titulo']): ?><div class="small text-muted" title="Nosso número do boleto">nosso nº <?= e($t['boleto_nosso_numero']) ?></div><?php endif; ?></td>
-                    <td class="text-end text-num">
-                        <?= formatMoney($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor']) ?>
-                        <?php if ($at['dias'] > 0 && $at['total'] > $t['valor']): ?><div class="small valor-negativo fw-semibold"><?= formatMoney($at['total']) ?></div><?php endif; ?>
-                    </td>
-                    <td><?= badgeStatusAtraso(statusTelaReceber($t), $at['dias']) ?><?= $t['status'] === 'recebido' ? ' <span class="small text-muted">' . formatDate($t['data_recebimento']) . '</span>' : '' ?></td>
-                    <?= acoesLinha('/receber/baixar.php?id=' . (int) $t['id'] . '&editar=1', $podeExcluir ? '/receber/baixar.php?id=' . (int) $t['id'] : null,
-                        'Excluir este título?' . ($t['operacao_id'] ? ' Os totais da operação serão recalculados.' : ''), true,
-                        match ($t['status']) {
-                            'recebido' => 'Já recebido: estorne o recebimento antes de excluir',
-                            'transferido' => 'Devolvido ao cliente: desfaça a devolução antes',
-                            'renegociado' => 'Renegociado: desfaça a renegociação antes',
-                            default => 'Já voltou devolvido: fica no histórico do pagador',
-                        },
-                        ($podeBoleto && !motivoNaoRegistrarBoleto($pdo, $t)
-                            ? '<button type="button" class="btn btn-sm btn-outline-primary" title="Registrar boleto no banco" onclick="registrarBoletos([' . (int) $t['id'] . '])"><i class="bi bi-upc-scan"></i></button> '
-                            : '')
-                        . (in_array($t['status'], ['pendente', 'devolvido'], true)
-                            ? '<button type="button" class="btn btn-sm btn-outline-success" title="Receber" onclick="abrirDetalhe(\'/receber/baixar.php?id=' . (int) $t['id'] . '\')"><i class="bi bi-check2-circle"></i></button> '
-                            : '')) ?>
-                </tr>
-            <?php endforeach; ?>
-            </tbody>
-        </table>
+<div class="lista-barra">
+    <div class="dropdown">
+        <button type="button" class="btn btn-contorno" data-bs-toggle="dropdown">Exportar relatório <i class="bi bi-download ms-1"></i></button>
+        <div class="dropdown-menu">
+            <button type="button" class="dropdown-item" onclick="abrirComSelecao({imprimir: 1}, true)"><i class="bi bi-printer me-2"></i>Imprimir / PDF</button>
+            <button type="button" class="dropdown-item" onclick="abrirComSelecao({imprimir: 1, agrupar: 'pagador'}, true)"><i class="bi bi-people me-2"></i>Imprimir agrupado por pagador</button>
+            <div class="dropdown-divider"></div>
+            <div class="px-2 small text-muted">Com títulos marcados, sai só o que foi marcado.</div>
+        </div>
+    </div>
+    <div class="lista-total">
+        <?= count($titulos) ?> título(s) nesta lista<?= count($titulos) >= 1000 ? ' (mostrando os 1000 primeiros)' : '' ?>
+        <strong><?= formatMoney($total) ?></strong>
+        <?php if ($totalAtualizado > $total + 0.004): ?><span class="valor-negativo" title="Vencidos com juros/multa até hoje">atualizado hoje <?= formatMoney($totalAtualizado) ?></span><?php endif; ?>
     </div>
 </div>
 
-</div><!-- /pedidos-conteudo -->
-<?php require __DIR__ . '/../../includes/painel_lateral.php'; ?>
-</div><!-- /pedidos-layout -->
+<div class="table-responsive">
+    <table class="table table-hover tabela-limpa align-middle">
+        <thead><tr>
+            <th style="width: 32px;"><input type="checkbox" class="form-check-input selecao-todos" title="Marcar todos"></th>
+            <th style="width: 50px;"></th>
+            <th>Pagador</th><th>Cobrança</th><th>Vencimento</th><th class="text-end">Valor</th><th>Status</th><th class="text-end" style="width: 60px;">Ações</th>
+        </tr></thead>
+        <tbody>
+        <?php if (!$titulos): ?>
+            <tr><td colspan="8" class="text-center text-muted py-5">Nenhum título por aqui.</td></tr>
+        <?php endif; ?>
+        <?php foreach ($titulos as $t):
+            $at = $atualizacoes[$t['id']];
+            $st = statusTelaReceber($t);
+            $aberto = in_array($t['status'], ['pendente', 'devolvido'], true);
+            $boletoOk = $podeBoleto && !motivoNaoRegistrarBoleto($pdo, $t);
+            $podeExcluir = in_array($t['status'], ['pendente', 'devolvido', 'cancelado'], true) && (!$t['vezes_devolvido'] || $t['status'] === 'cancelado');
+            $pagador = $t['emitente_nome'] ?? $t['descricao'] ?? '-';
+            $classif = $classificacoes[$t['emitente_id']] ?? null;
+            [$cor, $textoStatus] = $pilula($t, (int) $at['dias']);
+            $urlDetalhe = '/receber/baixar.php?id=' . (int) $t['id'];
+            $temBoleto = $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true);
+        ?>
+            <tr class="cursor-pointer" data-detalhe="<?= e($urlDetalhe) ?>">
+                <td><input type="checkbox" class="form-check-input selecao-item" value="<?= (int) $t['id'] ?>"
+                    data-valor="<?= e((string) ($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor'])) ?>"
+                    data-atualizado="<?= e((string) ($t['status'] === 'recebido' ? $t['valor_recebido'] : $at['total'])) ?>"
+                    data-aberto="<?= $aberto ? 1 : 0 ?>" data-boleto="<?= $boletoOk ? 1 : 0 ?>"></td>
+                <td><span class="icone-titulo" title="<?= e(tipoTituloLabel($t['tipo'])) ?>"><i class="bi <?= $iconesTipo[$t['tipo']] ?? 'bi-receipt' ?>"></i></span></td>
+                <td>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="nome text-truncate" style="max-width: 360px;" title="<?= e($pagador) ?>"><?= e($pagador) ?></span>
+                        <?php if ($classif && !in_array($classif[0], ['bom', 'sem_historico'], true)): ?><?= badgeClassificacao(...$classif) ?><?php endif; ?>
+                    </div>
+                    <div class="sub text-truncate" style="max-width: 420px;">
+                        <?= $t['emitente_documento'] ? e(documentoFormatado($t['emitente_documento'])) . ' · ' : '' ?>cliente <?= e($t['cliente_nome'] ?? '-') ?>
+                    </div>
+                </td>
+                <td>
+                    <div><?= e(tipoTituloLabel($t['tipo'])) ?><?php if ($temBoleto): ?> <i class="bi bi-upc-scan text-muted" title="Boleto no banco: <?= e(rotuloSituacaoBoleto($t['boleto_situacao'])) ?>"></i><?php endif; ?></div>
+                    <div class="sub text-truncate" style="max-width: 220px;">
+                        <?= e(implode(' · ', array_filter([
+                            $t['numero_titulo'] ? 'nº ' . $t['numero_titulo'] : null,
+                            $t['boleto_nosso_numero'] && $t['boleto_nosso_numero'] !== $t['numero_titulo'] ? 'nosso nº ' . $t['boleto_nosso_numero'] : null,
+                            $t['conta_nome'],
+                        ])) ?: '—') ?>
+                    </div>
+                </td>
+                <td class="text-num"><?= formatDate($t['data_vencimento']) ?></td>
+                <td class="text-end text-num">
+                    <div class="valor"><?= formatMoney($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor']) ?></div>
+                    <?php if ($t['status'] === 'recebido'): ?><div class="sub">em <?= formatDate($t['data_recebimento']) ?></div>
+                    <?php elseif ($at['dias'] > 0 && $at['total'] > $t['valor']): ?><div class="sub valor-negativo" title="Com juros/multa até hoje"><?= formatMoney($at['total']) ?> hoje</div><?php endif; ?>
+                </td>
+                <td><span class="status-pilula <?= $cor ?>"><?= e($textoStatus) ?></span></td>
+                <td class="text-end" onclick="event.stopPropagation()">
+                    <div class="dropdown">
+                        <button type="button" class="menu-linha" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' title="Ações"><i class="bi bi-three-dots-vertical"></i></button>
+                        <div class="dropdown-menu dropdown-menu-end">
+                            <button type="button" class="dropdown-item" onclick="abrirDetalhe(<?= e(json_encode($urlDetalhe)) ?>)"><i class="bi bi-eye me-2"></i><?= $aberto ? 'Ver e receber' : 'Ver detalhes' ?></button>
+                            <button type="button" class="dropdown-item" onclick="abrirDetalhe(<?= e(json_encode($urlDetalhe . '&editar=1')) ?>)"><i class="bi bi-pencil me-2"></i>Editar</button>
+                            <?php if ($boletoOk): ?><button type="button" class="dropdown-item" onclick="registrarBoletos([<?= (int) $t['id'] ?>])"><i class="bi bi-upc-scan me-2"></i>Registrar boleto no banco</button><?php endif; ?>
+                            <?php if ($aberto): ?><button type="button" class="dropdown-item" onclick="location.href='/receber/renegociar.php?ids[]=<?= (int) $t['id'] ?>'"><i class="bi bi-arrow-left-right me-2"></i>Renegociar</button><?php endif; ?>
+                            <div class="dropdown-divider"></div>
+                            <?php if ($podeExcluir): ?>
+                                <button type="button" class="dropdown-item text-danger" onclick="excluirTitulo(<?= (int) $t['id'] ?>, <?= e(json_encode('Excluir este título?' . ($t['operacao_id'] ? ' Os totais da operação serão recalculados.' : ''))) ?>)"><i class="bi bi-trash me-2"></i>Excluir</button>
+                            <?php else: ?>
+                                <span class="dropdown-item disabled small" style="white-space: normal; max-width: 260px;"><i class="bi bi-trash me-2"></i><?= e(match ($t['status']) {
+                                    'recebido' => 'Excluir: estorne o recebimento antes',
+                                    'transferido' => 'Excluir: desfaça a devolução ao cliente antes',
+                                    'renegociado' => 'Excluir: desfaça a renegociação antes',
+                                    default => 'Já voltou devolvido: fica no histórico do pagador',
+                                }) ?></span>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                </td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
+</div>
+
+<?php // Aparece embaixo quando há títulos marcados (somas pelo /assets/js/selecao.js). ?>
+<div class="barra-selecao" id="barra-selecao" hidden>
+    <span class="resumo"><strong id="info-selecionadas">0</strong> marcado(s) · <strong data-soma-selecao="valor">R$ 0,00</strong>
+        <span class="text-fraco">· hoje <span data-soma-selecao="atualizado">R$ 0,00</span></span></span>
+    <button type="button" class="btn btn-sm btn-brand" onclick="abrirBaixaLote()"><i class="bi bi-check2-all"></i> Receber</button>
+    <button type="button" class="btn btn-sm btn-acao" onclick="renegociarSelecionados()"><i class="bi bi-arrow-left-right"></i> Renegociar</button>
+    <?php if ($podeBoleto): ?><button type="button" class="btn btn-sm btn-acao" onclick="abrirRegistroBoletos()"><i class="bi bi-upc-scan"></i> Registrar boleto</button><?php endif; ?>
+    <button type="button" class="btn btn-sm btn-acao" onclick="abrirComSelecao({imprimir: 1}, true)"><i class="bi bi-printer"></i> Imprimir</button>
+    <button type="button" class="btn btn-sm btn-acao" title="Desmarcar todos" onclick="document.querySelectorAll('.selecao-item').forEach((c) => (c.checked = false)); document.dispatchEvent(new Event('selecao-mudou'));"><i class="bi bi-x-lg"></i></button>
+</div>
+<form method="post" id="form-excluir" class="d-none">
+    <input type="hidden" name="acao" value="excluir"><input type="hidden" name="voltar" value="<?= e($_SERVER['REQUEST_URI'] ?? '/receber/listar.php') ?>">
+</form>
 
 <div class="modal fade" id="modal-lote" tabindex="-1">
     <div class="modal-dialog">
@@ -400,6 +530,19 @@ require __DIR__ . '/../../includes/layout_header.php';
     </div>
 </div>
 <script>
+// Barra de ações dos marcados: aparece só com algo marcado.
+function mostrarBarraSelecao() {
+    document.getElementById('barra-selecao').hidden = !document.querySelector('.selecao-item:checked');
+}
+document.addEventListener('change', mostrarBarraSelecao);
+document.addEventListener('selecao-mudou', mostrarBarraSelecao);
+mostrarBarraSelecao();
+function excluirTitulo(id, pergunta) {
+    if (!confirm(pergunta)) return;
+    const f = document.getElementById('form-excluir');
+    f.action = '/receber/baixar.php?id=' + id;
+    f.submit();
+}
 // Imprimir / Planilha: mesmos filtros da tela; com títulos marcados, só eles (ids[] na URL).
 function abrirComSelecao(params, novaAba) {
     const url = new URL(location.href);

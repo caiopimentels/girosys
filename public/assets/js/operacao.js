@@ -58,7 +58,7 @@
                 <td><button type="button" class="btn btn-sm btn-link p-1 text-muted" data-acao="abrir" title="Mais dados"><i class="bi bi-chevron-right"></i></button></td>
                 <td><select class="form-select" name="titulos[${i}][tipo]" data-campo="tipo">${Object.entries(tipos).map(([k, v]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
                 <td><input type="date" class="form-control" name="titulos[${i}][vencimento]" data-campo="vencimento" value="${escapar(t.vencimento)}"></td>
-                <td><div class="input-group"><span class="input-group-text">R$</span><input type="text" class="form-control text-end fw-semibold" name="titulos[${i}][valor]" data-campo="valor" data-moeda inputmode="decimal" placeholder="0,00" value="${t.valor ? Moeda.formatar(t.valor) : ''}"></div></td>
+                <td><input type="text" class="form-control text-end fw-semibold" name="titulos[${i}][valor]" data-campo="valor" data-moeda inputmode="decimal" placeholder="R$ 0,00" value="${t.valor ? Moeda.formatar(t.valor) : ''}"></td>
                 <td class="titulo-resumo small"></td>
                 <td class="calc text-end" data-saida="dias">-</td>
                 <td class="calc text-end" data-saida="juros">-</td>

@@ -72,3 +72,134 @@ html[data-bs-theme="dark"] .valor-negativo { color: #f87171 !important; }
 .tabela-parcelas tbody { counter-reset: parcela; }
 .tabela-parcelas tbody tr { counter-increment: parcela; }
 .tabela-parcelas .numero-parcela::before { content: counter(parcela); }
+
+/* ---------------------------------------------------------------
+   Listas no estilo "gestão de cobranças" do Inter: abas, busca em
+   pílula, filtros ativos como pílulas escuras, faixa de totais por
+   situação, tabela sem moldura, menu ⋮ por linha e barra de ações
+   que aparece embaixo quando há itens marcados.
+   --------------------------------------------------------------- */
+.lista-abas { display: flex; gap: .25rem; border-bottom: 1px solid var(--border); margin-bottom: 1.1rem; overflow-x: auto; }
+.lista-abas a, .lista-abas button {
+    padding: .7rem 1.1rem; font-size: .95rem; font-weight: 500; color: var(--text-muted); text-decoration: none;
+    border: 0; background: none; border-bottom: 3px solid transparent; white-space: nowrap;
+}
+.lista-abas a:hover, .lista-abas button:hover { color: var(--text); }
+.lista-abas .ativa { color: var(--text); font-weight: 650; border-bottom-color: var(--accent); }
+
+.lista-topo { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: 1.25rem; }
+.busca-pilula { position: relative; flex: 0 1 380px; min-width: 220px; }
+.busca-pilula i { position: absolute; left: 1rem; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 1.05rem; }
+.busca-pilula input {
+    width: 100%; height: 46px; border: 0; border-radius: 10px; padding: 0 1rem 0 2.75rem;
+    background: var(--hover-bg); color: var(--text); font-size: .92rem;
+}
+.busca-pilula input:focus { outline: 2px solid var(--accent); background: var(--surface); }
+.pilula {
+    display: inline-flex; align-items: center; gap: .45rem; height: 40px; padding: 0 1.1rem; border-radius: 999px;
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: .88rem; font-weight: 500;
+    text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.pilula:hover { background: var(--hover-bg); color: var(--text); }
+.pilula.escura { background: var(--text); border-color: var(--text); color: var(--surface); }
+.pilula.escura:hover { opacity: .85; color: var(--surface); }
+.pilula.escura .bi-x { opacity: .7; }
+
+.painel-filtros { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1rem 1.1rem; margin: -.5rem 0 1.25rem; }
+
+.resumo-status { display: flex; flex-wrap: wrap; margin-bottom: 1.4rem; }
+.resumo-status a {
+    flex: 1 1 150px; padding: .2rem 1.4rem; border-left: 1px solid var(--border); color: var(--text); text-decoration: none; border-radius: 0;
+}
+.resumo-status a:first-child { border-left: 0; padding-left: 0; }
+.resumo-status a:hover .resumo-valor { text-decoration: underline; }
+.resumo-status .resumo-rotulo { font-size: .86rem; color: var(--text-muted); display: flex; align-items: center; gap: .4rem; }
+.resumo-status .resumo-valor { font-size: 1.2rem; font-weight: 650; letter-spacing: -.01em; font-variant-numeric: tabular-nums; margin-top: .15rem; }
+.resumo-status .resumo-qtd { font-size: .78rem; color: var(--text-subtle); }
+.resumo-status a.ativo .resumo-valor { color: var(--accent-dark); }
+.ponto { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
+.ponto.azul, .status-pilula.azul { --cor: #2a78d6; }
+.ponto.verde, .status-pilula.verde { --cor: #16a34a; }
+.ponto.amarelo, .status-pilula.amarelo { --cor: #d97706; }
+.ponto.vermelho, .status-pilula.vermelho { --cor: #dc2626; }
+.ponto.cinza, .status-pilula.cinza { --cor: #8a94a3; }
+.ponto { background: var(--cor); }
+
+.lista-barra { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+.lista-barra .lista-total { text-align: right; font-size: .85rem; color: var(--text-muted); }
+.lista-barra .lista-total strong { display: block; font-size: 1.15rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.btn-contorno { border: 1px solid var(--accent); color: var(--accent-dark); background: var(--surface); border-radius: 10px; padding: .55rem 1rem; font-weight: 600; }
+.btn-contorno:hover, .btn-contorno.show { background: var(--accent-soft); color: var(--accent-dark); border-color: var(--accent); }
+
+.tabela-limpa { font-size: .9rem; }
+.tabela-limpa thead th { background: transparent !important; color: var(--text-muted); font-weight: 500; font-size: .8rem; border-bottom: 1px solid var(--border-strong); padding: .7rem .75rem; }
+.tabela-limpa tbody td { padding: .95rem .75rem; border-color: var(--border); }
+.tabela-limpa tbody tr:last-child td { border-bottom: 1px solid var(--border); }
+.tabela-limpa .nome { font-weight: 600; color: var(--text); text-transform: uppercase; letter-spacing: .01em; }
+.tabela-limpa .sub { font-size: .8rem; color: var(--text-muted); margin-top: .1rem; }
+.tabela-limpa .valor { font-weight: 650; font-variant-numeric: tabular-nums; }
+.icone-titulo {
+    width: 38px; height: 38px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--hover-bg); color: var(--text); font-size: 1.15rem;
+}
+.status-pilula {
+    display: inline-block; padding: .28rem .65rem; border-radius: 6px; font-size: .76rem; font-weight: 600; white-space: nowrap;
+    color: var(--cor); background: color-mix(in srgb, var(--cor) 12%, transparent);
+}
+.menu-linha { border: 0; background: none; width: 34px; height: 34px; border-radius: 50%; color: var(--text-muted); font-size: 1.15rem; }
+.menu-linha:hover, .menu-linha.show { background: var(--hover-bg); color: var(--text); }
+
+.barra-selecao {
+    position: fixed; left: 0; right: 0; bottom: 1.25rem; margin: 0 auto; width: max-content; z-index: 1040;
+    display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-width: calc(100vw - 2rem);
+    background: var(--text); color: var(--surface); border-radius: 14px; padding: .6rem .7rem .6rem 1.1rem;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .22); font-size: .88rem;
+}
+.barra-selecao[hidden] { display: none; }
+.barra-selecao .resumo { margin-right: .5rem; font-variant-numeric: tabular-nums; }
+.barra-selecao .resumo .text-fraco { opacity: .65; }
+.barra-selecao .btn { border-radius: 9px; font-size: .84rem; }
+.barra-selecao .btn-acao { background: rgba(255, 255, 255, .12); color: var(--surface); border: 0; }
+html[data-bs-theme="dark"] .barra-selecao .btn-acao { background: rgba(0, 0, 0, .08); }
+.barra-selecao .btn-acao:hover { background: rgba(255, 255, 255, .22); color: var(--surface); }
+.barra-selecao .btn-brand { color: #fff; }
+
+/* Detalhe do título (modal): valor grande em cima e dados em lista. */
+.detalhe-topo { display: flex; gap: 1rem; align-items: flex-start; padding-bottom: 1.1rem; margin-bottom: .4rem; border-bottom: 1px solid var(--border); }
+.detalhe-tipo { font-size: .85rem; color: var(--text-muted); }
+.detalhe-valor { font-size: 1.9rem; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.detalhe-memorial { font-size: .76rem; color: var(--text-muted); margin-top: .2rem; }
+.detalhe-memorial strong { color: var(--text); }
+.detalhe-dados { margin-bottom: .75rem; }
+.detalhe-linha { display: flex; justify-content: space-between; gap: 1.5rem; padding: .7rem 0; border-bottom: 1px solid var(--border); font-size: .9rem; }
+.detalhe-linha > span { color: var(--text-muted); flex: 0 0 auto; }
+.detalhe-linha > div { text-align: right; }
+.caixa-receber { border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 4%, var(--surface)); border-radius: 14px; }
+.caixa-receber-titulo { font-weight: 650; font-size: 1rem; margin-bottom: .85rem; display: flex; align-items: center; gap: .5rem; }
+.caixa-receber-titulo i { color: var(--accent); }
+
+/* Nova operação: etapas em cartões, ajustes recolhidos e o "pagar ao cliente" em destaque. */
+.etapa { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 1.3rem 1.4rem; margin-bottom: 1.1rem; }
+.etapa-titulo { display: flex; align-items: center; gap: .85rem; font-size: 1.05rem; font-weight: 650; margin-bottom: 1.1rem; flex-wrap: wrap; }
+.etapa-sub { font-size: .82rem; font-weight: 400; color: var(--text-muted); }
+.etapa-numero {
+    width: 32px; height: 32px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-dark);
+    display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: .9rem; flex: 0 0 auto;
+}
+.etapa-tabela { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.etapa-tabela .table thead th { background: var(--hover-bg); }
+.etapa .pilula { height: 36px; font-size: .84rem; }
+.ajustes-operacao summary { font-size: .84rem; color: var(--text-muted); cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .75rem; border-radius: 999px; background: var(--hover-bg); }
+.ajustes-operacao summary::-webkit-details-marker { display: none; }
+.ajustes-operacao summary:hover { color: var(--text); }
+.resumo-operacao { border-radius: 16px; }
+.resumo-destaque { background: var(--accent-soft); border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: 1rem; }
+.resumo-destaque .saldo-final { font-size: 2rem; font-weight: 700; }
+.resumo-lucro { font-size: .85rem; color: var(--text-muted); margin-top: .5rem; display: flex; justify-content: space-between; }
+.etapa-tabela .tabela-titulos thead th { padding: .55rem .4rem; }
+@media (max-width: 576px) {
+    .resumo-status { display: grid; grid-template-columns: 1fr 1fr; gap: .9rem 0; }
+    .resumo-status a { padding: 0 .9rem; }
+    .resumo-status a:nth-child(odd) { border-left: 0; padding-left: 0; }
+    .busca-pilula { flex-basis: 100%; }
+}
