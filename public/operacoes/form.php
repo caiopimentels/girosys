@@ -180,37 +180,17 @@ require __DIR__ . '/../../includes/layout_header.php';
 
         <div class="etapa">
             <div class="etapa-titulo"><span class="etapa-numero">2</span><div><div>Títulos que o cliente trouxe</div><div class="etapa-sub">Cheques, boletos, promissórias, depósitos</div></div>
-                <div class="ms-auto d-flex gap-2 flex-wrap">
-                    <button type="button" class="pilula" id="btn-parcelas" title="Ex.: R$ 3.000 em 3x ou 30 60 90"><i class="bi bi-magic"></i> Lançar parcelas</button>
-                    <button type="button" class="pilula escura" id="btn-add-titulo"><i class="bi bi-plus-lg"></i> Adicionar título</button>
-                </div>
+                <button type="button" class="pilula ms-auto" id="btn-parcelas" title="Ex.: R$ 3.000 em 3x ou 30 60 90"><i class="bi bi-magic"></i> Lançar parcelas</button>
             </div>
-            <div class="etapa-tabela">
-                <div class="table-responsive">
-                    <table class="table mb-0 tabela-titulos" id="tabela-titulos">
-                        <thead><tr>
-                            <th style="width: 34px;"></th>
-                            <th style="min-width: 125px;">Tipo</th>
-                            <th style="min-width: 140px;">Vencimento</th>
-                            <th style="min-width: 130px;">Valor</th>
-                            <th>Pagador · conta</th>
-                            <th class="text-end" style="width: 60px;">Dias</th>
-                            <th class="text-end" style="width: 105px;">Juros</th>
-                            <th class="text-end" style="width: 120px;">Líquido</th>
-                            <th style="width: 70px;"></th>
-                        </tr></thead>
-                        <tfoot><tr class="fw-semibold">
-                            <td colspan="3" class="text-end">Totais</td>
-                            <td class="calc" id="tot-bruto">R$ 0,00</td>
-                            <td colspan="2"></td>
-                            <td class="calc text-end" id="tot-juros">R$ 0,00</td>
-                            <td class="calc text-end" id="tot-liquido">R$ 0,00</td>
-                            <td></td>
-                        </tr></tfoot>
-                    </table>
-                </div>
+            <?php // Cada título é um cartão montado pelo assets/js/operacao.js; clique no pagador para CPF, banco, nº e conta. ?>
+            <div class="titulos-cabecalho"><span></span><span>Tipo</span><span>Vencimento</span><span>Valor</span><span>Pagador e conta</span><span class="text-end">Líquido</span><span></span></div>
+            <div class="lista-titulos" id="tabela-titulos"></div>
+            <button type="button" class="titulo-novo" id="btn-add-titulo"><i class="bi bi-plus-lg"></i> Adicionar título <span class="text-muted small ms-2">ou <kbd>Enter</kbd> no valor</span></button>
+            <div class="titulos-totais">
+                <div><span>Total dos títulos</span><strong id="tot-bruto">R$ 0,00</strong></div>
+                <div><span>Juros / deságio</span><strong id="tot-juros" class="valor-positivo">R$ 0,00</strong></div>
+                <div class="destaque"><span>Líquido</span><strong id="tot-liquido">R$ 0,00</strong></div>
             </div>
-            <div class="form-text mt-2"><i class="bi bi-lightbulb"></i> Clique na linha para o pagador, CPF, banco, nº e conta (pagador em branco = cheque do próprio cliente). <kbd>Enter</kbd> no valor cria o próximo; <i class="bi bi-copy"></i> repete +30 dias.</div>
         </div>
 
         <div class="etapa">

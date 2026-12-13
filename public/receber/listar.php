@@ -304,85 +304,81 @@ $pilula = function (array $t, int $dias) use ($hoje): array {
 require __DIR__ . '/../../includes/layout_header.php';
 ?>
 
-<nav class="lista-abas">
-    <?php foreach ($abas as $k => $v): ?>
-        <a href="<?= e($urlCom(['situacao' => $k])) ?>" class="<?= $situacao === $k ? 'ativa' : '' ?>"><?= $v ?></a>
-    <?php endforeach; ?>
-    <div class="dropdown">
-        <button type="button" class="<?= isset($abasMais[$situacao]) ? 'ativa' : '' ?>" data-bs-toggle="dropdown"><?= e($abasMais[$situacao] ?? 'Mais') ?> <i class="bi bi-chevron-down small"></i></button>
-        <div class="dropdown-menu">
-            <?php foreach ($abasMais as $k => $v): ?><a class="dropdown-item" href="<?= e($urlCom(['situacao' => $k])) ?>"><?= $v ?></a><?php endforeach; ?>
-        </div>
-    </div>
-</nav>
-
-<form method="get" id="form-filtros">
-    <input type="hidden" name="situacao" value="<?= e($situacao) ?>">
-    <div class="lista-topo">
-        <label class="busca-pilula mb-0">
-            <i class="bi bi-search"></i>
-            <input type="search" name="busca" value="<?= e($busca) ?>" placeholder="Pesquisar pagador, CPF/CNPJ, cliente ou nº">
-        </label>
-        <div class="ms-auto d-flex flex-wrap gap-2 justify-content-end">
-            <button type="button" class="pilula" data-bs-toggle="collapse" data-bs-target="#painel-filtros">Filtros <i class="bi bi-funnel"></i></button>
-            <?php foreach ($filtrosAtivos as $k => $rotulo): ?>
-                <a class="pilula escura" href="<?= e($urlCom($k === 'periodo' ? ['de' => null, 'ate' => null] : [$k => null])) ?>" title="Tirar este filtro"><?= e($rotulo) ?> <i class="bi bi-x"></i></a>
-            <?php endforeach; ?>
-        </div>
-    </div>
-    <div class="collapse" id="painel-filtros">
-        <div class="painel-filtros d-flex flex-wrap align-items-end gap-3">
-            <div><label class="form-label">Tipo</label>
-                <select name="tipo" class="form-select form-select-sm">
-                    <option value="">Todos</option>
-                    <?php foreach (tiposTitulo(true) as $k => $v): ?><option value="<?= $k ?>" <?= $tipo === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?>
-                </select></div>
-            <div><label class="form-label">Conta</label><select name="conta" class="form-select form-select-sm"><?= opcoesContas($pdo, $contaId, 'Todas') ?></select></div>
-            <div><label class="form-label">Boleto no banco</label>
-                <select name="boleto" class="form-select form-select-sm">
-                    <?php foreach (['' => 'Todos', 'a_registrar' => 'A registrar', 'registrados' => 'Registrado'] as $k => $v): ?><option value="<?= $k ?>" <?= $boleto === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?>
-                </select></div>
-            <div><label class="form-label"><?= $situacao === 'recebidos' ? 'Recebido em' : 'Vencimento' ?></label>
-                <?php $dataInicio = $de; $dataFim = $ate; $periodoRotulo = ''; require __DIR__ . '/../../includes/filtro_periodo.php'; ?></div>
-            <div class="ms-auto d-flex gap-2">
-                <a href="<?= e($urlCom(['tipo' => null, 'conta' => null, 'boleto' => null, 'de' => null, 'ate' => null, 'busca' => null])) ?>" class="btn btn-sm btn-outline-secondary">Limpar</a>
-                <button class="btn btn-sm btn-brand">Aplicar</button>
-            </div>
-        </div>
-    </div>
-</form>
-
-<div class="resumo-status">
+<div class="kpi-cartoes">
     <?php foreach ([
-        ['a_vencer', 'azul', 'A vencer', 'a_vencer', [], 'Pendentes que ainda não venceram'],
-        ['vencidos', 'amarelo', 'Vencido', 'vencidos', [], 'Pendentes com vencimento passado (valor original)'],
-        ['devolvidos', 'vermelho', 'Devolvido', 'devolvidos', [], 'Cheques/boletos que voltaram'],
-        ['recebidos', 'verde', $de || $ate ? 'Recebido no período' : 'Recebido no mês', 'recebidos', $de || $ate ? [] : ['de' => $deRec, 'ate' => $hoje], 'Quanto entrou'],
-    ] as [$chave, $cor, $rotulo, $aba, $extra, $dica]): ?>
-        <a href="<?= e($urlCom(['situacao' => $aba] + $extra)) ?>" class="<?= $situacao === $aba ? 'ativo' : '' ?>" title="<?= e($dica) ?>">
-            <div class="resumo-rotulo"><span class="ponto <?= $cor ?>"></span> <?= e($rotulo) ?></div>
-            <div class="resumo-valor"><?= formatMoney((float) $resumoStatus[$chave]) ?></div>
-            <div class="resumo-qtd"><?= (int) $resumoStatus[$chave . '_qtd'] ?> título(s)</div>
+        ['a_vencer', 'azul', 'A vencer', 'a_vencer', [], 'bi-calendar-check'],
+        ['vencidos', 'amarelo', 'Vencido', 'vencidos', [], 'bi-hourglass-bottom'],
+        ['devolvidos', 'vermelho', 'Devolvido', 'devolvidos', [], 'bi-arrow-return-left'],
+        ['recebidos', 'verde', $de || $ate ? 'Recebido no período' : 'Recebido no mês', 'recebidos', $de || $ate ? [] : ['de' => $deRec, 'ate' => $hoje], 'bi-check2-circle'],
+    ] as [$chave, $cor, $rotulo, $aba, $extra, $icone]): ?>
+        <a href="<?= e($urlCom(['situacao' => $aba] + $extra)) ?>" class="kpi-cartao tom-<?= $cor ?> <?= $situacao === $aba ? 'ativo' : '' ?>">
+            <span class="kpi-icone"><i class="bi <?= $icone ?>"></i></span>
+            <span class="kpi-rotulo-c"><?= e($rotulo) ?></span>
+            <span class="kpi-valor-c"><?= formatMoney((float) $resumoStatus[$chave]) ?></span>
+            <span class="kpi-qtd-c"><?= (int) $resumoStatus[$chave . '_qtd'] ?> título(s)</span>
         </a>
     <?php endforeach; ?>
 </div>
 
-<div class="lista-barra">
-    <div class="dropdown">
-        <button type="button" class="btn btn-contorno" data-bs-toggle="dropdown">Exportar relatório <i class="bi bi-download ms-1"></i></button>
-        <div class="dropdown-menu">
-            <button type="button" class="dropdown-item" onclick="abrirComSelecao({imprimir: 1}, true)"><i class="bi bi-printer me-2"></i>Imprimir / PDF</button>
-            <button type="button" class="dropdown-item" onclick="abrirComSelecao({imprimir: 1, agrupar: 'pagador'}, true)"><i class="bi bi-people me-2"></i>Imprimir agrupado por pagador</button>
-            <div class="dropdown-divider"></div>
-            <div class="px-2 small text-muted">Com títulos marcados, sai só o que foi marcado.</div>
+<div class="painel-lista">
+    <form method="get" id="form-filtros">
+        <input type="hidden" name="situacao" value="<?= e($situacao) ?>">
+        <div class="painel-lista-barra">
+            <nav class="segmentos">
+                <?php foreach ($abas as $k => $v): ?>
+                    <a href="<?= e($urlCom(['situacao' => $k])) ?>" class="<?= $situacao === $k ? 'ativo' : '' ?>"><?= $v ?></a>
+                <?php endforeach; ?>
+                <div class="dropdown">
+                    <button type="button" class="<?= isset($abasMais[$situacao]) ? 'ativo' : '' ?>" data-bs-toggle="dropdown"><?= e($abasMais[$situacao] ?? 'Mais') ?> <i class="bi bi-chevron-down small"></i></button>
+                    <div class="dropdown-menu">
+                        <?php foreach ($abasMais as $k => $v): ?><a class="dropdown-item" href="<?= e($urlCom(['situacao' => $k])) ?>"><?= $v ?></a><?php endforeach; ?>
+                    </div>
+                </div>
+            </nav>
+            <div class="d-flex align-items-center gap-2 ms-auto flex-wrap">
+                <label class="busca-compacta mb-0">
+                    <i class="bi bi-search"></i>
+                    <input type="search" name="busca" value="<?= e($busca) ?>" placeholder="Pagador, CPF/CNPJ, cliente ou nº">
+                </label>
+                <button type="button" class="btn-barra <?= array_diff_key($filtrosAtivos, ['busca' => 1]) ? 'ativo' : '' ?>" data-bs-toggle="collapse" data-bs-target="#painel-filtros" title="Filtros">
+                    <i class="bi bi-sliders"></i> Filtros<?= ($n = count(array_diff_key($filtrosAtivos, ['busca' => 1]))) ? ' <span class="contador">' . $n . '</span>' : '' ?></button>
+                <div class="dropdown">
+                    <button type="button" class="btn-barra" data-bs-toggle="dropdown" title="Imprimir / exportar"><i class="bi bi-printer"></i></button>
+                    <div class="dropdown-menu dropdown-menu-end">
+                        <button type="button" class="dropdown-item" onclick="abrirComSelecao({imprimir: 1}, true)"><i class="bi bi-printer me-2"></i>Imprimir / PDF</button>
+                        <button type="button" class="dropdown-item" onclick="abrirComSelecao({imprimir: 1, agrupar: 'pagador'}, true)"><i class="bi bi-people me-2"></i>Imprimir agrupado por pagador</button>
+                        <div class="dropdown-divider"></div>
+                        <div class="px-2 small text-muted">Com títulos marcados, sai só o que foi marcado.</div>
+                    </div>
+                </div>
+            </div>
         </div>
-    </div>
-    <div class="lista-total">
-        <?= count($titulos) ?> título(s) nesta lista<?= count($titulos) >= 1000 ? ' (mostrando os 1000 primeiros)' : '' ?>
-        <strong><?= formatMoney($total) ?></strong>
-        <?php if ($totalAtualizado > $total + 0.004): ?><span class="valor-negativo" title="Vencidos com juros/multa até hoje">atualizado hoje <?= formatMoney($totalAtualizado) ?></span><?php endif; ?>
-    </div>
-</div>
+        <?php if ($filtrosAtivos): ?>
+        <div class="filtros-ativos">
+            <?php foreach ($filtrosAtivos as $k => $rotulo): ?>
+                <a class="chip-filtro" href="<?= e($urlCom($k === 'periodo' ? ['de' => null, 'ate' => null] : [$k => null])) ?>" title="Tirar este filtro"><?= e($rotulo) ?> <i class="bi bi-x"></i></a>
+            <?php endforeach; ?>
+            <a class="small ms-1" href="<?= e($urlCom(['tipo' => null, 'conta' => null, 'boleto' => null, 'de' => null, 'ate' => null, 'busca' => null])) ?>">limpar tudo</a>
+        </div>
+        <?php endif; ?>
+        <div class="collapse" id="painel-filtros">
+            <div class="painel-filtros d-flex flex-wrap align-items-end gap-3">
+                <div><label class="form-label">Tipo</label>
+                    <select name="tipo" class="form-select form-select-sm">
+                        <option value="">Todos</option>
+                        <?php foreach (tiposTitulo(true) as $k => $v): ?><option value="<?= $k ?>" <?= $tipo === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?>
+                    </select></div>
+                <div><label class="form-label">Conta</label><select name="conta" class="form-select form-select-sm"><?= opcoesContas($pdo, $contaId, 'Todas') ?></select></div>
+                <div><label class="form-label">Boleto no banco</label>
+                    <select name="boleto" class="form-select form-select-sm">
+                        <?php foreach (['' => 'Todos', 'a_registrar' => 'A registrar', 'registrados' => 'Registrado'] as $k => $v): ?><option value="<?= $k ?>" <?= $boleto === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?>
+                    </select></div>
+                <div><label class="form-label"><?= $situacao === 'recebidos' ? 'Recebido em' : 'Vencimento' ?></label>
+                    <?php $dataInicio = $de; $dataFim = $ate; $periodoRotulo = ''; require __DIR__ . '/../../includes/filtro_periodo.php'; ?></div>
+                <div class="ms-auto"><button class="btn btn-sm btn-brand">Aplicar filtros</button></div>
+            </div>
+        </div>
+    </form>
 
 <div class="table-responsive">
     <table class="table table-hover tabela-limpa align-middle">
@@ -466,6 +462,12 @@ require __DIR__ . '/../../includes/layout_header.php';
         </tbody>
     </table>
 </div>
+<div class="painel-lista-rodape">
+    <span><?= count($titulos) ?> título(s)<?= count($titulos) >= 1000 ? ' (os 1000 primeiros)' : '' ?></span>
+    <span class="ms-auto">Total <strong><?= formatMoney($total) ?></strong></span>
+    <?php if ($totalAtualizado > $total + 0.004): ?><span title="Vencidos com juros/multa até hoje">atualizado hoje <strong class="valor-negativo"><?= formatMoney($totalAtualizado) ?></strong></span><?php endif; ?>
+</div>
+</div><!-- /painel-lista -->
 
 <?php // Aparece embaixo quando há títulos marcados (somas pelo /assets/js/selecao.js). ?>
 <div class="barra-selecao" id="barra-selecao" hidden>

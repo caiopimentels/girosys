@@ -41,9 +41,9 @@
     }
 
     // ---------------- Títulos ----------------
-    // Cada título é um <tbody>: a linha principal (tipo, vencimento, valor) e
+    // Cada título é um cartão (div.titulo): a linha principal (tipo, vencimento, valor) e
     // a linha de detalhes (emitente, CPF, banco, nº, conta), que abre ao clicar.
-    const titulos = () => [...tabelaTitulos.querySelectorAll('tbody.titulo')];
+    const titulos = () => [...tabelaTitulos.querySelectorAll('div.titulo')];
     const campo = (tb, nome) => $(`[data-campo="${nome}"]`, tb);
 
     function adicionarTitulo(t = {}, depoisDe = null) {
@@ -51,26 +51,25 @@
         const ultimo = titulos().pop();
         const tipo = t.tipo || (ultimo ? campo(ultimo, 'tipo').value : 'cheque');
         const conta = t.conta_destino_id ?? ($('#conta_padrao_id').value || (ultimo ? campo(ultimo, 'conta_destino_id').value : ''));
-        const tb = document.createElement('tbody');
-        tb.className = 'titulo';
+        const tb = document.createElement('div');
+        tb.className = 'titulo sem-calculo';
         tb.innerHTML = `
-            <tr class="titulo-principal">
-                <td><button type="button" class="btn btn-sm btn-link p-1 text-muted" data-acao="abrir" title="Mais dados"><i class="bi bi-chevron-right"></i></button></td>
-                <td><select class="form-select" name="titulos[${i}][tipo]" data-campo="tipo">${Object.entries(tipos).map(([k, v]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
-                <td><input type="date" class="form-control" name="titulos[${i}][vencimento]" data-campo="vencimento" value="${escapar(t.vencimento)}"></td>
-                <td><input type="text" class="form-control text-end fw-semibold" name="titulos[${i}][valor]" data-campo="valor" data-moeda inputmode="decimal" placeholder="R$ 0,00" value="${t.valor ? Moeda.formatar(t.valor) : ''}"></td>
-                <td class="titulo-resumo small"></td>
-                <td class="calc text-end" data-saida="dias">-</td>
-                <td class="calc text-end" data-saida="juros">-</td>
-                <td class="calc text-end fw-semibold" data-saida="liquido">-</td>
-                <td class="text-nowrap">
-                    <button type="button" class="btn btn-sm btn-link p-1" data-acao="duplicar" title="Repetir com vencimento +30 dias"><i class="bi bi-copy"></i></button>
-                    <button type="button" class="btn btn-sm btn-link p-1 text-danger" data-acao="remover" title="Remover"><i class="bi bi-x-lg"></i></button>
-                </td>
-            </tr>
-            <tr class="titulo-detalhes d-none">
-                <td></td>
-                <td colspan="8">
+            <div class="titulo-principal">
+                <span class="titulo-num"></span>
+                <select class="form-select" name="titulos[${i}][tipo]" data-campo="tipo" aria-label="Tipo">${Object.entries(tipos).map(([k, v]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${v}</option>`).join('')}</select>
+                <input type="date" class="form-control" name="titulos[${i}][vencimento]" data-campo="vencimento" aria-label="Vencimento" value="${escapar(t.vencimento)}">
+                <input type="text" class="form-control text-end fw-semibold" name="titulos[${i}][valor]" data-campo="valor" data-moeda inputmode="decimal" aria-label="Valor" placeholder="R$ 0,00" value="${t.valor ? Moeda.formatar(t.valor) : ''}">
+                <button type="button" class="titulo-pagador" data-acao="abrir" title="Pagador, CPF, banco, nº e conta"><span class="titulo-resumo"></span><i class="bi bi-chevron-down chevron"></i></button>
+                <div class="titulo-calc">
+                    <div class="fw-semibold" data-saida="liquido">—</div>
+                    <div class="titulo-calc-sub"><span data-saida="dias">-</span> dias · juros <span data-saida="juros">-</span></div>
+                </div>
+                <div class="titulo-acoes">
+                    <button type="button" class="btn-icone" data-acao="duplicar" title="Repetir com vencimento +30 dias"><i class="bi bi-copy"></i></button>
+                    <button type="button" class="btn-icone perigo" data-acao="remover" title="Remover"><i class="bi bi-trash3"></i></button>
+                </div>
+            </div>
+            <div class="titulo-detalhes d-none">
                     <div class="row g-2">
                         <div class="col-md-4"><label class="form-label small mb-1">Pagador do título (emitente)</label>
                             <input type="text" class="form-control" name="titulos[${i}][emitente_nome]" data-campo="emitente_nome" data-busca-pessoa="pagador" autocomplete="off-busca" placeholder="em branco = cheque do próprio cliente" value="${escapar(t.emitente_nome)}">
@@ -81,8 +80,7 @@
                         <div class="col-md-3"><label class="form-label small mb-1">Cai na conta</label><select class="form-select" name="titulos[${i}][conta_destino_id]" data-campo="conta_destino_id">${opcoesConta(conta)}</select></div>
                         <div class="col-12"><input type="text" class="form-control" name="titulos[${i}][observacao]" data-campo="observacao" placeholder="Observação" value="${escapar(t.observacao)}"></div>
                     </div>
-                </td>
-            </tr>`;
+            </div>`;
         if (depoisDe) depoisDe.after(tb); else tabelaTitulos.appendChild(tb);
         if (t.emitente_nome) consultarEmitente(tb);
         atualizarResumoTitulo(tb);
@@ -94,7 +92,7 @@
         const det = $('.titulo-detalhes', tb);
         const vaiAbrir = abrir ?? det.classList.contains('d-none');
         det.classList.toggle('d-none', !vaiAbrir);
-        $('[data-acao="abrir"] i', tb).className = 'bi ' + (vaiAbrir ? 'bi-chevron-down' : 'bi-chevron-right');
+        tb.classList.toggle('aberto', vaiAbrir);
         if (vaiAbrir && abrir === undefined) campo(tb, 'emitente_nome').focus();
     }
 
@@ -103,8 +101,8 @@
         const sel = campo(tb, 'conta_destino_id');
         const conta = sel.value ? sel.options[sel.selectedIndex].text : '';
         const badge = tb.dataset.badge || '';
-        const html = (emitente ? escapar(emitente) + ' ' + badge : '<span class="text-muted">cheque do próprio cliente</span>')
-            + (conta ? ` <span class="text-muted">· ${escapar(conta)}</span>` : ' <span class="text-muted">· sem conta</span>');
+        const html = `<span class="titulo-pagador-nome">${emitente ? escapar(emitente) + ' ' + badge : '<span class="text-muted">Próprio cliente</span>'}</span>`
+            + `<span class="titulo-pagador-conta">${conta ? escapar(conta) : 'sem conta definida'}</span>`;
         // Só redesenha se mudou: trocar o conteúdo no meio de um clique (o
         // "change" do valor dispara no mousedown) faz o Chrome perder o clique.
         const celula = $('.titulo-resumo', tb);
@@ -112,7 +110,7 @@
     }
 
     tabelaTitulos.addEventListener('click', (ev) => {
-        const tb = ev.target.closest('tbody.titulo');
+        const tb = ev.target.closest('div.titulo');
         if (!tb) return;
         const botao = ev.target.closest('[data-acao]');
         if (botao) {
@@ -134,7 +132,7 @@
 
     tabelaTitulos.addEventListener('input', recalcular);
     tabelaTitulos.addEventListener('change', (ev) => {
-        const tb = ev.target.closest('tbody.titulo');
+        const tb = ev.target.closest('div.titulo');
         if (tb && ev.target.matches('[data-campo="emitente_nome"], [data-campo="emitente_documento"]')) consultarEmitente(tb);
         if (tb) atualizarResumoTitulo(tb);
         recalcular();
@@ -145,7 +143,7 @@
         ev.preventDefault();
         if (ev.target.dataset.campo === 'valor') {
             ev.target.dispatchEvent(new Event('focusout', { bubbles: true }));
-            const tb = ev.target.closest('tbody.titulo');
+            const tb = ev.target.closest('div.titulo');
             const proximo = titulos()[titulos().indexOf(tb) + 1] || adicionarTitulo();
             campo(proximo, 'vencimento').focus();
         }
@@ -301,7 +299,8 @@
             const valor = Moeda.ler(campo(tb, 'valor').value);
             const venc = campo(tb, 'vencimento').value;
             const saida = (k) => $(`[data-saida="${k}"]`, tb);
-            if (!valor || !venc || !base) { ['dias', 'juros', 'liquido'].forEach((k) => (saida(k).textContent = '-')); return; }
+            tb.classList.toggle('sem-calculo', !(valor && venc && base));
+            if (!valor || !venc || !base) { ['dias', 'juros'].forEach((k) => (saida(k).textContent = '-')); saida('liquido').textContent = '—'; return; }
             const dias = Math.max(0, diasEntre(base, venc) + comp);
             const j = juros(valor, taxa, dias);
             saida('dias').textContent = dias;

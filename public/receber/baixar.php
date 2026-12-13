@@ -183,7 +183,7 @@ $stmt->execute([$id]);
 $restantes = $stmt->fetchAll();
 $status = statusTelaReceber($t);
 
-$pageTitle = $t['emitente_nome'] ?: (($ehResidual ? 'Residual' : tipoTituloLabel($t['tipo'])) . ' · ' . formatMoney($t['valor']));
+$pageTitle = ($ehResidual ? 'Residual' : tipoTituloLabel($t['tipo'])) . ' · vence ' . formatDate($t['data_vencimento']);
 $pageBreadcrumb = 'Contas a receber' . ($t['operacao_id'] ? ' · operação #' . $t['operacao_id'] : '');
 $activeMenu = 'receber';
 $pageAction = '<a href="/receber/listar.php" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i> Voltar</a>'
@@ -213,63 +213,80 @@ function modoEdicaoTitulo(editar) {
         'transferido' => ['cinza', 'Devolvido ao cliente'],
         default => ['cinza', 'Cancelado'],
     }; ?>
-    <div class="detalhe-topo">
-        <span class="icone-titulo"><i class="bi <?= ['boleto' => 'bi-upc', 'cheque' => 'bi-pen', 'promissoria' => 'bi-file-earmark-text', 'deposito' => 'bi-arrow-down-circle'][$t['tipo']] ?? 'bi-receipt' ?>"></i></span>
-        <div class="flex-grow-1">
-            <div class="detalhe-tipo"><?= e($ehResidual ? 'Residual' : tipoTituloLabel($t['tipo'])) ?><?= $t['numero_titulo'] ? ' · nº ' . e($t['numero_titulo']) : '' ?>
-                <?php if ($t['operacao_id']): ?> · <a href="/operacoes/ver.php?id=<?= (int) $t['operacao_id'] ?>">operação #<?= (int) $t['operacao_id'] ?></a><?php endif; ?></div>
-            <div class="detalhe-valor so-ver"><?= formatMoney($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor']) ?></div>
-            <?php if ($atualizacao['dias'] > 0 && $atualizacao['total'] > $t['valor']): ?>
-                <div class="so-ver"><span class="valor-negativo fw-semibold"><?= formatMoney($atualizacao['total']) ?> atualizado hoje</span></div>
-                <div class="detalhe-memorial so-ver" id="memorial-calculo" data-origem="<?= e($atualizacao['origem']) ?>"><?= memorialAtualizacao($t, $atualizacao, 'hoje') ?></div>
-            <?php endif; ?>
-        </div>
-        <div class="d-flex flex-column align-items-end gap-2">
-            <span class="status-pilula <?= $corStatus ?>"><?= e($textoStatus) ?></span>
-            <?php if ($t['vezes_devolvido'] > 0): ?><span class="small text-muted">voltou <?= (int) $t['vezes_devolvido'] ?>×</span><?php endif; ?>
+    <?php $diasTxt = fn (int $d) => $d . ' dia' . ($d > 1 ? 's' : ''); ?>
+    <div class="titulo-hero tom-<?= $corStatus ?> so-ver">
+        <div class="d-flex align-items-start gap-2">
+            <span class="titulo-hero-tipo"><i class="bi <?= ['boleto' => 'bi-upc', 'cheque' => 'bi-pen', 'promissoria' => 'bi-file-earmark-text', 'deposito' => 'bi-arrow-down-circle'][$t['tipo']] ?? 'bi-receipt' ?>"></i>
+                <?= e($ehResidual ? 'Residual' : tipoTituloLabel($t['tipo'])) ?><?= $t['numero_titulo'] ? ' · nº ' . e($t['numero_titulo']) : '' ?></span>
+            <span class="status-pilula <?= $corStatus ?> ms-auto"><?= e($textoStatus) ?></span>
             <?php if ($podeMexer || $podeExcluir): ?>
-            <div class="dropdown so-ver">
+            <div class="dropdown">
                 <button type="button" class="menu-linha" data-bs-toggle="dropdown" title="Mais opções"><i class="bi bi-three-dots-vertical"></i></button>
                 <div class="dropdown-menu dropdown-menu-end">
-                    <?php if ($podeMexer): ?><button type="button" class="dropdown-item" onclick="modoEdicaoTitulo(true)"><i class="bi bi-pencil me-2"></i>Editar dados do título</button><?php endif; ?>
+                    <?php if ($podeMexer): ?><button type="button" class="dropdown-item" onclick="modoEdicaoTitulo(true)"><i class="bi bi-pencil me-2"></i>Editar título</button><?php endif; ?>
+                    <?php if ($t['operacao_id']): ?><a class="dropdown-item" href="/operacoes/ver.php?id=<?= (int) $t['operacao_id'] ?>"><i class="bi bi-calculator me-2"></i>Ver operação #<?= (int) $t['operacao_id'] ?></a><?php endif; ?>
                     <?php if ($podeExcluir): ?>
+                        <div class="dropdown-divider"></div>
                         <form method="post" onsubmit="return confirm('Excluir este título?<?= $t['operacao_id'] && !$ehResidual ? ' Os totais da operação serão recalculados.' : '' ?>');"><input type="hidden" name="acao" value="excluir"><button class="dropdown-item text-danger"><i class="bi bi-trash me-2"></i>Excluir</button></form>
                     <?php endif; ?>
                 </div>
             </div>
             <?php endif; ?>
-            <span class="so-editar small fw-semibold text-muted"><i class="bi bi-pencil"></i> Editando</span>
         </div>
+        <?php $temAtualizacao = $atualizacao['dias'] > 0 && $atualizacao['total'] > $t['valor']; ?>
+        <div class="titulo-hero-valor"><?= formatMoney($t['status'] === 'recebido' ? $t['valor_recebido'] : ($temAtualizacao ? $atualizacao['total'] : $t['valor'])) ?></div>
+        <div class="titulo-hero-sub">
+            <?php if ($t['status'] === 'recebido'): ?>
+                Recebido em <?= formatDate($t['data_recebimento']) ?> · <?= e($t['conta_recebimento_nome']) ?><?= $t['acrescimo'] > 0 ? ' · inclui ' . formatMoney($t['acrescimo']) . ' de juros/multa' : '' ?>
+            <?php elseif ($temAtualizacao): ?>
+                Valor para receber hoje
+            <?php else: ?>
+                Vence em <?= formatDate($t['data_vencimento']) ?>
+            <?php endif; ?>
+        </div>
+        <?php if ($temAtualizacao && $t['status'] !== 'recebido'): ?>
+        <div class="titulo-hero-conta" id="memorial-calculo" data-origem="<?= e($atualizacao['origem']) ?>" title="<?= e($atualizacao['origem']) ?>">
+            <div><span>Original</span><strong><?= formatMoney($t['valor']) ?></strong></div>
+            <?php if ($atualizacao['multa'] > 0): ?><div><span>Multa</span><strong>+ <?= formatMoney($atualizacao['multa']) ?></strong></div><?php endif; ?>
+            <?php if ($atualizacao['juros'] > 0): ?><div><span>Juros · <?= $diasTxt((int) $atualizacao['dias']) ?></span><strong>+ <?= formatMoney($atualizacao['juros']) ?></strong></div><?php endif; ?>
+        </div>
+        <?php endif; ?>
+    </div>
+    <div class="so-editar d-flex align-items-center gap-2 mb-3">
+        <span class="fw-semibold"><i class="bi bi-pencil"></i> Editando o título</span>
+        <span class="status-pilula <?= $corStatus ?> ms-auto"><?= e($textoStatus) ?></span>
     </div>
 
     <div class="so-ver">
-    <?php // Os dados em lista (rótulo à esquerda, valor à direita). ?>
-    <div class="detalhe-dados">
-        <div class="detalhe-linha">
-            <span>Pagador</span>
-            <div>
-                <?php if ($t['emitente_id']): ?><a href="/pessoas/form.php?id=<?= (int) $t['emitente_id'] ?>&tab=titulos" class="text-reset fw-semibold"><?= e($t['emitente_nome']) ?></a><?php else: ?>-<?php endif; ?>
-                <?php if ($t['emitente_documento']): ?><div class="small text-muted"><?= e(documentoFormatado($t['emitente_documento'])) ?></div><?php endif; ?>
-                <?php if ($historico && $historico['em_dia'] + $historico['com_atraso'] + $historico['devolvidos'] + $historico['vencidos'] > 0): ?>
-                    <div class="small mt-1 d-flex flex-wrap gap-2 align-items-center justify-content-end">
-                        <?= badgeClassificacao($historico['classificacao'], $historico['pontos']) ?>
-                        <span class="text-muted"><?= $historico['total'] ?> título(s) · <span class="valor-positivo"><?= $historico['em_dia'] ?> em dia</span> · <?= $historico['com_atraso'] ?> com atraso<?= $historico['devolvidos'] ? ' · <span class="valor-negativo">' . $historico['devolvidos'] . ' devolvido(s)</span>' : '' ?><?= $historico['vencidos'] ? ' · ' . $historico['vencidos'] . ' vencido(s) em aberto' : '' ?></span>
-                    </div>
-                <?php endif; ?>
-            </div>
+    <?php // Pagador em destaque, com a pontuação dele. ?>
+    <?php if ($t['emitente_id']): ?>
+    <a class="pessoa-cartao" href="/pessoas/form.php?id=<?= (int) $t['emitente_id'] ?>&tab=titulos">
+        <span class="pessoa-avatar"><?= e(mb_strtoupper(mb_substr(trim($t['emitente_nome']), 0, 1))) ?></span>
+        <div class="flex-grow-1 min-w-0">
+            <div class="small text-muted">Pagador</div>
+            <div class="fw-semibold text-truncate"><?= e($t['emitente_nome']) ?></div>
+            <div class="small text-muted"><?= $t['emitente_documento'] ? e(documentoFormatado($t['emitente_documento'])) : 'sem CPF/CNPJ' ?>
+                <?php if ($historico && $historico['total'] > 0): ?> · <?= $historico['total'] ?> título(s), <?= $historico['em_dia'] ?> em dia<?= $historico['com_atraso'] ? ', ' . $historico['com_atraso'] . ' com atraso' : '' ?><?= $historico['devolvidos'] ? ', ' . $historico['devolvidos'] . ' devolvido(s)' : '' ?><?php endif; ?></div>
         </div>
-        <div class="detalhe-linha"><span>Cliente</span><div><?php if ($t['cliente_nome']): ?><a href="/pessoas/form.php?id=<?= (int) $t['cliente_id'] ?>" class="text-reset"><?= e($t['cliente_nome']) ?></a><?php else: ?>-<?php endif; ?></div></div>
-        <div class="detalhe-linha"><span>Vencimento</span><div class="<?= $status === 'vencido' ? 'valor-negativo fw-semibold' : '' ?>"><?= formatDate($t['data_vencimento']) ?></div></div>
-        <div class="detalhe-linha"><span>Cai na conta</span><div><?= e($t['conta_destino_nome'] ?? 'não definida') ?></div></div>
-        <?php if ($t['banco_titulo'] || $t['boleto_nosso_numero']): ?>
-        <div class="detalhe-linha"><span><?= $t['boleto_nosso_numero'] ? 'Nosso número' : 'Banco' ?></span><div class="text-num"><?= e(implode(' · ', array_filter([$t['banco_titulo'], $t['boleto_nosso_numero']]))) ?></div></div>
+        <?php if ($historico && $historico['classificacao'] !== 'sem_historico'): $pts = (float) $historico['pontos']; ?>
+        <div class="pontos-medidor" title="Pontuação de 0 a 100: começa em 100; perde por atraso e devolução, recupera pagando">
+            <div class="pontos-numero"><?= formatarPontos($pts) ?><small> pts</small></div>
+            <div class="pontos-barra"><span class="<?= $historico['classificacao'] ?>" style="width: <?= max(4, min(100, $pts)) ?>%"></span></div>
+            <div class="pontos-rotulo"><?= e(classificacaoLabel($historico['classificacao'])[0]) ?></div>
+        </div>
         <?php endif; ?>
-        <?php if ($t['descricao']): ?><div class="detalhe-linha"><span>Descrição</span><div><?= e($t['descricao']) ?></div></div><?php endif; ?>
-        <?php if ($t['observacao']): ?><div class="detalhe-linha"><span>Observação</span><div><?= nl2br(e($t['observacao'])) ?></div></div><?php endif; ?>
-        <?php if ($t['status'] === 'recebido'): ?>
-        <div class="detalhe-linha"><span>Recebido</span><div class="valor-positivo fw-semibold"><?= formatMoney($t['valor_recebido']) ?> em <?= formatDate($t['data_recebimento']) ?> · <?= e($t['conta_recebimento_nome']) ?><?= $t['acrescimo'] > 0 ? '<div class="small fw-normal">inclui ' . formatMoney($t['acrescimo']) . ' de juros/multa</div>' : '' ?></div></div>
-        <?php endif; ?>
-        <?php if ($t['devolvido_em']): ?><div class="detalhe-linha"><span>Devolução</span><div class="valor-negativo"><?= e($t['motivo_devolucao'] ?: formatDate($t['devolvido_em'])) ?></div></div><?php endif; ?>
+    </a>
+    <?php endif; ?>
+
+    <div class="info-grade">
+        <div><span>Vencimento</span><strong class="<?= $status === 'vencido' ? 'valor-negativo' : '' ?>"><?= formatDate($t['data_vencimento']) ?></strong></div>
+        <div><span>Cai na conta</span><strong><?= e($t['conta_destino_nome'] ?? 'não definida') ?></strong></div>
+        <div><span>Cliente</span><strong><?php if ($t['cliente_nome']): ?><a href="/pessoas/form.php?id=<?= (int) $t['cliente_id'] ?>" class="text-reset"><?= e($t['cliente_nome']) ?></a><?php else: ?>-<?php endif; ?></strong></div>
+        <?php if ($t['boleto_nosso_numero']): ?><div><span>Nosso número</span><strong class="text-num"><?= e($t['boleto_nosso_numero']) ?></strong></div><?php endif; ?>
+        <?php if ($t['banco_titulo']): ?><div><span>Banco</span><strong><?= e($t['banco_titulo']) ?></strong></div><?php endif; ?>
+        <?php if ($t['descricao']): ?><div><span>Descrição</span><strong><?= e($t['descricao']) ?></strong></div><?php endif; ?>
+        <?php if ($t['devolvido_em']): ?><div><span>Devolução</span><strong class="valor-negativo"><?= e($t['motivo_devolucao'] ?: formatDate($t['devolvido_em'])) ?></strong></div><?php endif; ?>
+        <?php if ($t['observacao']): ?><div class="largo"><span>Observação</span><strong class="fw-normal"><?= nl2br(e($t['observacao'])) ?></strong></div><?php endif; ?>
     </div>
     <div class="small mb-3">
         <?php if ($t['renegociado_em_id']): ?><div class="fw-semibold mt-1">Renegociado — substituído pelos títulos da <a href="/receber/renegociar.php?id=<?= (int) $t['renegociado_em_id'] ?>">renegociação #<?= (int) $t['renegociado_em_id'] ?></a></div><?php endif; ?>
@@ -356,26 +373,19 @@ function modoEdicaoTitulo(editar) {
                     <div class="col-md-3"><label class="form-label small">Valor (R$)</label><input type="text" name="valor" class="form-control" data-moeda inputmode="decimal" value="<?= formatDecimal($t['valor']) ?>"></div>
                     <div class="col-md-3"><label class="form-label small">Vencimento</label><input type="date" name="data_vencimento" class="form-control" value="<?= e($t['data_vencimento']) ?>"></div>
                     <div class="col-md-3"><label class="form-label small">Cai na conta</label><select name="conta_destino_id" class="form-select"><?= opcoesContas($pdo, idOuNull($t['conta_destino_id']), '—') ?></select></div>
-                    <div class="col-md-6"><label class="form-label small">Pagador</label><input type="text" name="pagador_nome" class="form-control" data-busca-pessoa="pagador" autocomplete="off-busca" value="<?= e($t['emitente_nome']) ?>"></div>
-                    <?php $docPagador = $t['emitente_documento'] ? documentoFormatado($t['emitente_documento']) : ''; ?>
-                    <div class="col-md-6"><label class="form-label small">CPF/CNPJ do pagador <span class="text-muted" id="doc-pagador-nota"><?= $t['emitente_id'] ? ($docPagador ? '(do cadastro)' : '(não está no cadastro — preencha)') : '' ?></span></label>
-                        <input type="text" name="pagador_documento" id="doc-pagador" class="form-control" inputmode="numeric" value="<?= e($docPagador) ?>" <?= $docPagador ? 'readonly' : '' ?>
-                               data-nome-original="<?= e($t['emitente_nome'] ?? '') ?>" data-doc-original="<?= e($docPagador) ?>"></div>
-                    <script>
-                    // Trocou o pagador: o documento passa a ser o do novo (se ele ainda não tiver cadastro).
-                    (function () {
-                        const doc = document.getElementById('doc-pagador'), nota = document.getElementById('doc-pagador-nota');
-                        const nome = doc.closest('form').querySelector('[name="pagador_nome"]');
-                        const conferir = () => {
-                            const mesmo = nome.value.trim().toLowerCase() === doc.dataset.nomeOriginal.trim().toLowerCase();
-                            doc.readOnly = mesmo && doc.dataset.docOriginal !== '';
-                            if (mesmo) { doc.value = doc.dataset.docOriginal; nota.textContent = doc.dataset.docOriginal ? '(do cadastro)' : '(não está no cadastro — preencha)'; }
-                            else { if (doc.value === doc.dataset.docOriginal) doc.value = ''; nota.textContent = '(se for um pagador novo)'; }
-                        };
-                        nome.addEventListener('input', conferir);
-                        nome.addEventListener('change', conferir);
-                    })();
-                    </script>
+                    <?php if ($t['emitente_id']): ?>
+                    <?php // O pagador não se troca aqui: é dele o título. Nome e CPF errados se corrigem no cadastro. ?>
+                    <div class="col-12">
+                        <div class="pagador-fixo">
+                            <i class="bi bi-person"></i>
+                            <div class="flex-grow-1"><div class="small text-muted">Pagador</div><strong><?= e($t['emitente_nome']) ?></strong><?= $t['emitente_documento'] ? ' <span class="text-muted small">· ' . e(documentoFormatado($t['emitente_documento'])) . '</span>' : '' ?></div>
+                            <a href="/pessoas/form.php?id=<?= (int) $t['emitente_id'] ?>" target="_blank" class="small">Corrigir no cadastro <i class="bi bi-box-arrow-up-right"></i></a>
+                        </div>
+                    </div>
+                    <?php else: ?>
+                    <div class="col-md-6"><label class="form-label small">Pagador <span class="text-muted">(título sem pagador)</span></label><input type="text" name="pagador_nome" class="form-control" data-busca-pessoa="pagador" autocomplete="off-busca" value=""></div>
+                    <div class="col-md-6"><label class="form-label small">CPF/CNPJ do pagador <span class="text-muted">(se for novo)</span></label><input type="text" name="pagador_documento" class="form-control" inputmode="numeric" value=""></div>
+                    <?php endif; ?>
                     <div class="col-md-3"><label class="form-label small">Banco</label><input type="text" name="banco_titulo" class="form-control" value="<?= e($t['banco_titulo']) ?>"></div>
                     <div class="col-md-3"><label class="form-label small">Nº / referência</label><input type="text" name="numero_titulo" class="form-control" value="<?= e($t['numero_titulo']) ?>"></div>
                     <div class="col-md-6"><label class="form-label small">Nosso número do boleto <span class="text-muted">(o "identificador" do Inter)</span></label>
@@ -440,12 +450,12 @@ function modoEdicaoTitulo(editar) {
                     // Memorial de cálculo na data escolhida.
                     const memorial = document.getElementById('memorial-calculo');
                     if (memorial && n > 0) {
-                        const pct = (v) => String(Math.round(v * 10000) / 10000).replace('.', ',');
                         const hoje = data.value === d.hoje; // data do servidor (horário do Brasil)
-                        memorial.innerHTML = 'Atualizado ' + (hoje ? 'até hoje' : 'em ' + data.value.split('-').reverse().join('/')) + ': R$ ' + fmt(valor)
-                            + (multa ? ' + multa R$ ' + fmt(multa) + ' (' + pct(Number(d.multa)) + '%)' : '')
-                            + (juros ? ' + juros R$ ' + fmt(juros) + ' (' + pct(Number(d.juros)) + '% a.m. · ' + n + ' dia' + (n > 1 ? 's' : '') + ')' : '')
-                            + ' = <strong>R$ ' + fmt(devido) + '</strong> <span class="text-muted">(' + memorial.dataset.origem + ')</span>';
+                        const tile = (r, v) => '<div><span>' + r + '</span><strong>' + v + '</strong></div>';
+                        memorial.innerHTML = tile('Original', 'R$ ' + fmt(valor))
+                            + (multa ? tile('Multa', '+ R$ ' + fmt(multa)) : '')
+                            + (juros ? tile('Juros · ' + n + ' dia' + (n > 1 ? 's' : ''), '+ R$ ' + fmt(juros)) : '')
+                            + (hoje ? '' : tile('Em ' + data.value.split('-').reverse().join('/'), 'R$ ' + fmt(devido)));
                     }
                     mostrarDiferenca();
                 }

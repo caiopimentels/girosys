@@ -86,9 +86,11 @@ foreach ($menus as $chaveMenu => $menu) {
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&display=swap" rel="stylesheet">
     <link href="<?= e(assetUrl('/assets/css/app.css')) ?>" rel="stylesheet">
     <link href="<?= e(assetUrl('/assets/css/sistema.css')) ?>" rel="stylesheet">
+    <?php // Ocultar valores (assets/js/ocultar-valores.js): liga antes de desenhar, para nada aparecer. ?>
+    <script>try { if (localStorage.getItem('girosys-ocultar-valores') === '1') document.documentElement.classList.add('ocultar-valores'); } catch (e) {}</script>
     <?php if ($iconeAba = urlIconeAba()): ?><link rel="icon" type="image/png" href="<?= e($iconeAba) ?>"><?php endif; ?>
     <style>
     :root {
@@ -129,6 +131,10 @@ foreach ($menus as $chaveMenu => $menu) {
 
         <div class="topnav-direita">
             <?php if (usuarioTemPermissao('operacoes')): ?><a href="/operacoes/form.php" class="btn btn-sm btn-brand d-none d-lg-inline-flex align-items-center gap-1"><i class="bi bi-calculator"></i> Descontar</a><?php endif; ?>
+
+            <button type="button" class="topnav-icone" id="botao-ocultar-valores" title="Ocultar os valores" onclick="alternarOcultarValores()">
+                <i class="bi bi-eye"></i>
+            </button>
 
             <button type="button" class="topnav-icone" title="Trocar para tema <?= usuarioAtualTema() === 'escuro' ? 'claro' : 'escuro' ?>" onclick="alternarTema()">
                 <i class="bi <?= usuarioAtualTema() === 'escuro' ? 'bi-sun' : 'bi-moon-stars' ?>"></i>
