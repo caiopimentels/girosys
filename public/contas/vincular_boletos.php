@@ -115,10 +115,9 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
     <div class="alert alert-light border small">Nenhum boleto para conferir nesse período: todos já estão ligados a títulos.</div>
 <?php else:
     $comSugestao = count(array_filter(array_column($cobrancas, 'sugestao')));
-    // Todos os títulos em aberto por nome, para quando o certo não estiver entre os prováveis.
-    $porNome = $titulos;
-    usort($porNome, fn ($a, $b) => [mb_strtolower($a['pagador_nome'] ?? 'zzz'), $a['data_vencimento']] <=> [mb_strtolower($b['pagador_nome'] ?? 'zzz'), $b['data_vencimento']]);
-    $rotuloTitulo = fn (array $t) => ($t['pagador_nome'] ?? 'sem pagador') . ' — ' . formatMoney($t['valor']) . ' — vence ' . formatDate($t['data_vencimento']) . ' (#' . (int) $t['id'] . ')';
+    // Títulos em aberto para a busca (nome, CPF/CNPJ, valor, vencimento, nº).
+    $titulosBusca = array_map(fn ($t) => ['id' => (int) $t['id'], 'nome' => $t['pagador_nome'] ?? 'sem pagador', 'doc' => (string) $t['pagador_documento'],
+        'valor' => (float) $t['valor'], 'venc' => formatDate($t['data_vencimento']), 'numero' => (string) ($t['boleto_nosso_numero'] ?: $t['numero_titulo'])], $titulos);
 ?>
 <form method="post" id="form-vinculos">
     <input type="hidden" name="id" value="<?= (int) $id ?>"><input type="hidden" name="de" value="<?= e($de) ?>"><input type="hidden" name="ate" value="<?= e($ate) ?>">
@@ -149,27 +148,16 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
                     <div class="small text-muted"><?= $c['pagador_documento'] ? e(documentoFormatado($c['pagador_documento'])) . ' · ' : '' ?>vence <strong class="text-body"><?= formatDate($c['vencimento']) ?></strong> · <strong class="text-body"><?= formatMoney($c['valor']) ?></strong></div>
                 </div>
                 <i class="bi bi-arrow-right vinculo-seta"></i>
-                <div class="vinculo-titulo">
+                <div class="vinculo-titulo" data-escolhido="<?= $sug ? (int) $sug['id'] : '' ?>"
+                     data-parecidos="<?= e(json_encode(array_map(fn ($x) => (int) $x['titulo']['id'], array_slice($c['candidatos'], 0, 3)))) ?>">
                     <div class="small text-muted mb-1">Título do sistema
                         <?php if ($sug): $cand = current(array_filter($c['candidatos'], fn ($x) => (int) $x['titulo']['id'] === (int) $sug['id'])); ?>
                             <?php foreach ($cand['motivos'] ?? [] as $mot): ?><span class="chip-motivo"><i class="bi bi-check2"></i> <?= e($mot) ?></span><?php endforeach; ?>
                             <?php if (abs((float) $sug['valor'] - $c['valor']) >= 0.005): ?><span class="chip-motivo alerta">título <?= formatMoney($sug['valor']) ?></span><?php endif; ?>
                         <?php endif; ?>
                     </div>
-                    <select class="form-select form-select-sm" onchange="this.closest('.vinculo').querySelector('.marcar-vinculo').checked = this.value !== '';">
-                        <option value="">— não ligar —</option>
-                        <?php if ($c['candidatos']): ?>
-                        <optgroup label="Mais parecidos">
-                            <?php foreach ($c['candidatos'] as $cand): $t = $cand['titulo']; ?>
-                                <option value="<?= (int) $t['id'] ?>" <?= $sug && (int) $sug['id'] === (int) $t['id'] ? 'selected' : '' ?>><?= e($rotuloTitulo($t)) ?></option>
-                            <?php endforeach; ?>
-                        </optgroup>
-                        <?php endif; ?>
-                        <optgroup label="Todos os títulos em aberto (por nome)">
-                            <?php foreach ($porNome as $t): ?><option value="<?= (int) $t['id'] ?>"><?= e($rotuloTitulo($t)) ?></option><?php endforeach; ?>
-                        </optgroup>
-                    </select>
-                    <?php if (!$sug): ?><div class="small text-muted mt-1">Nenhum título bateu. Se for de algum, escolha na lista (os mais parecidos vêm primeiro).</div><?php endif; ?>
+                    <?php // Montado pelo script do fim da página: o escolhido em cartão, ou a busca. ?>
+                    <div class="escolha"></div>
                 </div>
             </div>
         <?php endforeach; ?>
@@ -185,32 +173,78 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
 (function () {
     const form = document.getElementById('form-vinculos');
     const linhas = [...form.querySelectorAll('.vinculo')];
+    const TITULOS = <?= json_encode($titulosBusca, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+    const porId = new Map(TITULOS.map((t) => [String(t.id), t]));
+    const reais = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const normal = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    // Texto onde a busca procura: nome, CPF/CNPJ (só números), valor (1234,56 e 1.234,56), vencimento, nº e #id.
+    TITULOS.forEach((t) => {
+        t.busca = normal([t.nome, t.doc, t.valor.toFixed(2).replace('.', ','), reais(t.valor), t.venc, t.numero, '#' + t.id].join(' '));
+    });
+    const cartao = (t) => `<span class="fw-semibold">${esc(t.nome)}</span> <span class="text-muted">· ${reais(t.valor)} · vence ${esc(t.venc)} · #${t.id}</span>`;
+
+    function desenhar(caixa) {
+        const alvo = caixa.querySelector('.escolha');
+        const t = porId.get(caixa.dataset.escolhido || '');
+        const marcar = caixa.closest('.vinculo').querySelector('.marcar-vinculo');
+        if (t) {
+            alvo.innerHTML = `<div class="titulo-escolhido"><i class="bi bi-link-45deg"></i><div class="flex-grow-1 min-w-0 text-truncate">${cartao(t)}</div>
+                <button type="button" class="btn btn-sm btn-link p-0" data-trocar>trocar</button></div>`;
+            alvo.querySelector('[data-trocar]').addEventListener('click', () => { caixa.dataset.escolhido = ''; marcar.checked = false; desenhar(caixa); caixa.querySelector('input').focus(); contar(); });
+            return;
+        }
+        const parecidos = JSON.parse(caixa.dataset.parecidos || '[]').map((id) => porId.get(String(id))).filter(Boolean);
+        alvo.innerHTML = `<div class="procura-titulo"><i class="bi bi-search"></i><input type="search" placeholder="Procurar título: nome, CPF/CNPJ, valor ou nº" autocomplete="off"><div class="procura-resultados" hidden></div></div>`
+            + (parecidos.length ? `<div class="parecidos"><span class="small text-muted">Parecidos:</span> ${parecidos.map((p) => `<button type="button" class="chip-parecido" data-id="${p.id}">${esc(p.nome.split(' ').slice(0, 2).join(' '))} · ${reais(p.valor)} · ${esc(p.venc)}</button>`).join('')}</div>` : '');
+        const campo = alvo.querySelector('input');
+        const res = alvo.querySelector('.procura-resultados');
+        const escolher = (id) => { caixa.dataset.escolhido = String(id); marcar.checked = true; desenhar(caixa); contar(); };
+        alvo.querySelectorAll('.chip-parecido').forEach((b) => b.addEventListener('click', () => escolher(b.dataset.id)));
+        campo.addEventListener('input', () => {
+            const termos = normal(campo.value).split(/\s+/).filter(Boolean);
+            if (!termos.length) { res.hidden = true; return; }
+            const achados = TITULOS.filter((t) => termos.every((p) => t.busca.includes(p))).slice(0, 8);
+            res.innerHTML = achados.length ? achados.map((t) => `<button type="button" data-id="${t.id}">${cartao(t)}</button>`).join('') : '<div class="text-muted small p-2">Nenhum título em aberto com isso.</div>';
+            res.hidden = false;
+            res.querySelectorAll('button').forEach((b) => b.addEventListener('mousedown', (ev) => { ev.preventDefault(); escolher(b.dataset.id); }));
+        });
+        campo.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') { ev.preventDefault(); const primeiro = res.querySelector('button'); if (primeiro && !res.hidden) escolher(primeiro.dataset.id); }
+            if (ev.key === 'Escape') res.hidden = true;
+        });
+        campo.addEventListener('blur', () => setTimeout(() => (res.hidden = true), 150));
+    }
+
     let ver = 'todos';
     function filtrar() {
         const termo = document.getElementById('busca-vinculo').value.trim().toLowerCase();
         linhas.forEach((l) => { l.hidden = (ver !== 'todos' && l.dataset.sugestao !== ver) || (termo !== '' && !l.dataset.busca.includes(termo)); });
     }
     function contar() {
-        const n = form.querySelectorAll('.marcar-vinculo:checked').length;
-        document.getElementById('contagem-marcados').textContent = n + ' marcado(s) para ligar';
+        const n = linhas.filter((l) => l.querySelector('.marcar-vinculo').checked && l.querySelector('.vinculo-titulo').dataset.escolhido).length;
+        document.getElementById('contagem-marcados').textContent = n + ' para ligar';
     }
+    linhas.forEach((l) => desenhar(l.querySelector('.vinculo-titulo')));
     document.querySelectorAll('#filtro-sugestao button').forEach((b) => b.addEventListener('click', () => {
         document.querySelectorAll('#filtro-sugestao button').forEach((x) => x.classList.toggle('ativo', x === b));
         ver = b.dataset.ver; filtrar();
     }));
     document.getElementById('busca-vinculo').addEventListener('input', filtrar);
     document.getElementById('marcar-sugeridos').addEventListener('change', function () {
-        linhas.forEach((l) => { if (l.querySelector('select').value) l.querySelector('.marcar-vinculo').checked = this.checked; });
+        linhas.forEach((l) => { if (l.querySelector('.vinculo-titulo').dataset.escolhido) l.querySelector('.marcar-vinculo').checked = this.checked; });
         contar();
     });
     form.addEventListener('change', contar);
     contar();
     // Envia só os marcados com título escolhido, num campo só.
     form.addEventListener('submit', (ev) => {
-        const vinculos = linhas.map((l) => ({ c: l.querySelector('.marcar-vinculo'), titulo: l.querySelector('select').value }))
+        const vinculos = linhas.map((l) => ({ c: l.querySelector('.marcar-vinculo'), titulo: l.querySelector('.vinculo-titulo').dataset.escolhido }))
             .filter((x) => x.c.checked && x.titulo)
             .map((x) => ({ codigo: x.c.dataset.codigo, titulo: x.titulo, cobranca: JSON.parse(x.c.dataset.cobranca) }));
-        if (!vinculos.length) { ev.preventDefault(); alert('Marque pelo menos um boleto com título escolhido.'); return; }
+        if (!vinculos.length) { ev.preventDefault(); alert('Escolha o título de pelo menos um boleto.'); return; }
+        const repetido = vinculos.map((v) => v.titulo).find((id, i, todos) => todos.indexOf(id) !== i);
+        if (repetido) { ev.preventDefault(); alert('O título #' + repetido + ' foi escolhido para mais de um boleto. Cada título recebe um boleto só.'); return; }
         document.getElementById('campo-vinculos').value = JSON.stringify(vinculos);
         const botao = form.querySelector('button.btn-brand');
         botao.disabled = true;

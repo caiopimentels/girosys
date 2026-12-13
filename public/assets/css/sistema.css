@@ -446,3 +446,15 @@ html[data-bs-theme="dark"] { --cor-receita: #3987e5; --cor-despesa: #d95926; }
 .pagamento-extra { display: grid; grid-template-columns: 1fr 120px 30px; gap: .35rem; margin-top: .4rem; align-items: center; }
 .lote-titulos .btn { white-space: nowrap; }
 .lote-titulos .lote-grupo .form-control { min-width: 0; }
+.titulo-escolhido { display: flex; align-items: center; gap: .5rem; padding: .5rem .7rem; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); background: var(--surface); font-size: .85rem; }
+.titulo-escolhido > i { color: var(--accent); font-size: 1.1rem; }
+.procura-titulo { position: relative; }
+.procura-titulo > i { position: absolute; left: .7rem; top: 50%; transform: translateY(-50%); color: var(--text-subtle); font-size: .85rem; }
+.procura-titulo input { width: 100%; height: 38px; border: 1px solid var(--border-strong); border-radius: 10px; padding: 0 .8rem 0 2rem; font-size: .86rem; background: var(--surface); color: var(--text); }
+.procura-titulo input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); }
+.procura-resultados { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px rgba(16, 24, 40, .14); padding: .3rem; max-height: 320px; overflow: auto; }
+.procura-resultados button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: .45rem .6rem; font-size: .84rem; color: var(--text); }
+.procura-resultados button:hover, .procura-resultados button:first-child { background: var(--hover-bg); }
+.parecidos { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; margin-top: .4rem; }
+.chip-parecido { border: 1px dashed var(--border-strong); background: transparent; border-radius: 999px; padding: .12rem .6rem; font-size: .74rem; color: var(--text); }
+.chip-parecido:hover { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }

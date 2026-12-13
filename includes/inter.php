@@ -560,16 +560,25 @@ function buscarCobrancasInter(PDO $pdo, array $conta, string $de, string $ate, ?
 {
     interContextoTitulo(null, true);
     $itens = [];
-    for ($pagina = 0; $pagina < 20; $pagina++) {
+    for ($pagina = 0; $pagina < 50; $pagina++) {
+        // Na v3 a paginação vai como "paginacao.paginaAtual" / "paginacao.itensPorPagina";
+        // sem o prefixo o Inter ignora e devolve sempre a 1ª página (boletos faltando e repetidos).
         $query = array_filter([
             'dataInicial' => $de, 'dataFinal' => $ate, 'filtrarDataPor' => 'VENCIMENTO',
             'cpfCnpjPessoaPagadora' => $documentoPagador ? apenasDigitos($documentoPagador) : null,
-            'itensPorPagina' => 100, 'paginaAtual' => $pagina,
+            'paginacao.itensPorPagina' => 100, 'paginacao.paginaAtual' => $pagina,
+            'itensPorPagina' => 100, 'paginaAtual' => $pagina, // forma antiga, que o Inter aceitava sem erro
         ], fn ($v) => $v !== null);
         $r = interApi($pdo, $conta, 'GET', '/cobranca/v3/cobrancas?' . http_build_query($query));
+        $novos = 0;
         foreach ((array) ($r['cobrancas'] ?? $r['content'] ?? []) as $item) {
             $c = $item['cobranca'] ?? $item;
-            $itens[] = [
+            $codigo = (string) ($c['codigoSolicitacao'] ?? '');
+            if ($codigo === '' || isset($itens[$codigo])) {
+                continue; // mesma cobrança de novo: não duplica
+            }
+            $novos++;
+            $itens[$codigo] = [
                 'codigo' => (string) ($c['codigoSolicitacao'] ?? ''),
                 'seu_numero' => (string) ($c['seuNumero'] ?? ''),
                 'nosso_numero' => (string) ($item['boleto']['nossoNumero'] ?? $c['nossoNumero'] ?? ''),
@@ -585,11 +594,12 @@ function buscarCobrancasInter(PDO $pdo, array $conta, string $de, string $ate, ?
             ];
         }
         $totalPaginas = (int) ($r['totalPaginas'] ?? 1);
-        if ($pagina + 1 >= $totalPaginas) {
+        // Página sem nada novo: o banco repetiu a anterior; para aqui em vez de rodar à toa.
+        if ($pagina + 1 >= $totalPaginas || !$novos) {
             break;
         }
     }
-    return array_values(array_filter($itens, fn ($i) => $i['codigo'] !== ''));
+    return array_values($itens);
 }
 
 /** Liga ao título uma cobrança que já existe no Inter e atualiza a situação (dá baixa, se já paga). */
