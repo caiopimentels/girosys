@@ -54,7 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $adiantamentos = [];
     foreach ((array) ($_POST['adiantamentos'] ?? []) as $a) {
-        $adiantamentos[] = ['id' => (int) ($a['id'] ?? 0), 'valor_usado' => paraDecimal($a['valor_usado'] ?? '')];
+        $adiantamentos[] = ['id' => (int) ($a['id'] ?? 0), 'valor_usado' => paraDecimal($a['valor_usado'] ?? ''), 'quitar_resto' => !empty($a['quitar_resto'])];
     }
 
     // Parte do pagamento ao cliente feita por outras contas.

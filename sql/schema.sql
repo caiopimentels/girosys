@@ -124,6 +124,7 @@ CREATE TABLE operacao_adiantamentos (
     operacao_id INT NOT NULL,
     adiantamento_id INT NOT NULL,
     valor_usado DECIMAL(14,2) NOT NULL,
+    valor_perdoado DECIMAL(14,2) NOT NULL DEFAULT 0, -- resto do repasse dado como quitado nesta operação
     dias INT NOT NULL,
     juros DECIMAL(14,2) NOT NULL,
     FOREIGN KEY (operacao_id) REFERENCES operacoes(id) ON DELETE CASCADE,
@@ -602,3 +603,10 @@ ALTER TABLE contas_bancarias
     ADD COLUMN conferencia_ultima_em DATETIME DEFAULT NULL AFTER conferencia_horario,
     ADD COLUMN conferencia_ultima_resumo VARCHAR(255) DEFAULT NULL AFTER conferencia_ultima_em;
 UPDATE contas_bancarias SET conferencia_horario = '07:00:00' WHERE integracao = 'inter';
+
+-- migracao_2026_12_14_expiracao_boleto.sql
+-- Expiração do boleto no Inter (numDiasAgenda): por quantos dias depois do
+-- vencimento o boleto ainda aceita pagamento; passado isso o banco dá baixa
+-- sozinho. De 0 a 60 (60 era o que o sistema já mandava).
+ALTER TABLE contas_bancarias
+    ADD COLUMN inter_dias_expiracao TINYINT UNSIGNED NOT NULL DEFAULT 60 COMMENT 'dias após o vencimento para o Inter baixar o boleto (0 a 60)' AFTER inter_boleto_automatico;

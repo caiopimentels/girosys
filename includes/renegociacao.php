@@ -155,3 +155,38 @@ function desfazerRenegociacao(PDO $pdo, int $renegId): void
         ->execute([$renegId]);
     $pdo->prepare('UPDATE renegociacoes SET desfeita_em = NOW() WHERE id = ?')->execute([$renegId]);
 }
+
+/**
+ * Prorrogar um título (ex.: boleto que o banco baixou por expirar): uma
+ * renegociação de uma parcela só, com o novo vencimento. $encargos = juros
+ * e multa do vencimento antigo até o novo (atualizacaoReceber) ou o que o
+ * usuário digitar; 0 = prorroga sem juros. Mantém tipo, nº do documento,
+ * conta e descrição. Devolve [id do título novo, id da renegociação].
+ */
+function prorrogarTitulo(PDO $pdo, array $t, string $novoVencimento, float $encargos): array
+{
+    if (!in_array($t['status'], ['pendente', 'devolvido'], true)) {
+        throw new InvalidArgumentException('Só dá para prorrogar título em aberto.');
+    }
+    if ($novoVencimento < date('Y-m-d')) {
+        throw new InvalidArgumentException('O novo vencimento não pode ser antes de hoje.');
+    }
+    $encargos = round(max(0, $encargos), 2);
+    [$renegId] = renegociarTitulos($pdo, [(int) $t['id']], [
+        'data_base' => $novoVencimento,
+        'destino' => $encargos > 0 ? 'pagador' : 'isento',
+        'encargos' => $encargos,
+        'parcelas' => [['vencimento' => $novoVencimento, 'valor' => round((float) $t['valor'] + $encargos, 2), 'numero' => $t['numero_titulo']]],
+        'tipo' => $t['tipo'],
+        'conta_destino_id' => $t['boleto_conta_id'] ?: $t['conta_destino_id'],
+        'descricao' => $t['descricao'] ?: 'Prorrogação do título #' . $t['id'],
+        'observacao' => 'Prorrogação do título #' . $t['id'] . ' (vencia ' . formatDate($t['data_vencimento']) . ') para ' . formatDate($novoVencimento)
+            . ($encargos > 0 ? ' com ' . formatMoney($encargos) . ' de juros/multa' : ' sem juros'),
+    ]);
+    $stmt = $pdo->prepare('SELECT id FROM contas_receber WHERE renegociacao_id = ? ORDER BY id LIMIT 1');
+    $stmt->execute([$renegId]);
+    $novoId = (int) $stmt->fetchColumn();
+    // O nosso número é do boleto antigo: o novo título ganha boleto próprio.
+    $pdo->prepare('UPDATE contas_receber SET boleto_nosso_numero = NULL WHERE id = ?')->execute([$novoId]);
+    return [$novoId, $renegId];
+}

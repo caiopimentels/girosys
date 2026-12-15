@@ -180,7 +180,7 @@ function inter(PDO $pdo, array $conta, string $funcao, ...$argumentos): array
  * Corpo da emissão: valor, vencimento, pagador (cadastro completo) e
  * multa/juros pela regra do tipo de recebimento (Cadastros › Tipos de recebimento).
  */
-function corpoBoletoInter(PDO $pdo, array $titulo, array $pagador): array
+function corpoBoletoInter(PDO $pdo, array $titulo, array $pagador, ?array $conta = null): array
 {
     if ($falta = faltandoParaBoleto($pagador)) {
         throw new InvalidArgumentException('Complete o cadastro do pagador para emitir boleto: falta ' . implode(', ', $falta) . '.');
@@ -199,6 +199,8 @@ function corpoBoletoInter(PDO $pdo, array $titulo, array $pagador): array
         'multa_percentual' => $multaPct,
         'juros_mes' => $jurosMes,
         'mensagem' => $titulo['descricao'] ?? '',
+        // Expiração: dias depois do vencimento em que ainda aceita pagamento (configuração da conta).
+        'dias_agenda' => max(0, min(60, (int) ($conta['inter_dias_expiracao'] ?? 60))),
     ]);
 }
 
@@ -218,7 +220,7 @@ function emitirBoletoInter(PDO $pdo, array $titulo, array $conta): void
         throw new InvalidArgumentException('Informe o pagador do título antes de emitir o boleto.');
     }
     interContextoTitulo((int) $titulo['id'], true);
-    $codigo = inter($pdo, $conta, 'interEmitirBoleto', corpoBoletoInter($pdo, $titulo, $pagador))['codigo'];
+    $codigo = inter($pdo, $conta, 'interEmitirBoleto', corpoBoletoInter($pdo, $titulo, $pagador, $conta))['codigo'];
     $pdo->prepare("UPDATE contas_receber SET boleto_conta_id = ?, boleto_codigo = ?, boleto_situacao = 'EMITIDO', boleto_emitido_em = NOW(),
                    boleto_nosso_numero = NULL, boleto_linha_digitavel = NULL, boleto_codigo_barras = NULL, boleto_pix = NULL, conta_destino_id = ? WHERE id = ?")
         ->execute([$conta['id'], $codigo, $conta['id'], $titulo['id']]);

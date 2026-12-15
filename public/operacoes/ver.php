@@ -208,7 +208,7 @@ if (isset($_GET['imprimir'])) {
                 <td class="n" style="text-align:left; width: 90px"><?= formatDate($u['data']) ?></td>
                 <td><?= e($u['descricao'] ?: 'Repasse') ?></td>
                 <td class="n"><?= (int) $u['dias'] ?></td>
-                <td class="n"><?= formatMoney($u['valor_usado']) ?></td>
+                <td class="n"><?= formatMoney($u['valor_usado']) ?><?= (float) $u['valor_perdoado'] > 0 ? '<br><small>+ ' . formatMoney($u['valor_perdoado']) . ' quitado</small>' : '' ?></td>
                 <td class="n"><?= formatMoney($u['juros']) ?></td>
                 <td class="n"><strong><?= formatMoney($u['valor_usado'] + $u['juros']) ?></strong></td>
             </tr>
@@ -376,7 +376,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                         <td class="text-num"><?= formatDate($u['data']) ?></td>
                         <td><?= e($u['descricao']) ?: '-' ?></td>
                         <td><?= e($u['conta_nome'] ?? '—') ?></td>
-                        <td class="text-end text-num"><?= formatMoney($u['valor_usado']) ?></td>
+                        <td class="text-end text-num"><?= formatMoney($u['valor_usado']) ?><?php if ((float) $u['valor_perdoado'] > 0): ?><div class="small text-muted">+ <?= formatMoney($u['valor_perdoado']) ?> dado como quitado</div><?php endif; ?></td>
                         <td class="text-end"><?= (int) $u['dias'] ?></td>
                         <td class="text-end text-num"><?= formatMoney($u['juros']) ?></td>
                         <td class="text-end text-num fw-semibold"><?= formatMoney($u['valor_usado'] + $u['juros']) ?></td>

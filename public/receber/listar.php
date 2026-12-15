@@ -443,6 +443,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                         <div class="dropdown-menu dropdown-menu-end">
                             <button type="button" class="dropdown-item" onclick="abrirDetalhe(<?= e(json_encode($urlDetalhe)) ?>)"><i class="bi bi-eye me-2"></i><?= $aberto ? 'Ver e receber' : 'Ver detalhes' ?></button>
                             <button type="button" class="dropdown-item" onclick="abrirDetalhe(<?= e(json_encode($urlDetalhe . '&editar=1')) ?>)"><i class="bi bi-pencil me-2"></i>Editar</button>
+                            <?php if ($aberto): ?><button type="button" class="dropdown-item" onclick="abrirDetalhe(<?= e(json_encode($urlDetalhe . '&prorrogar=1')) ?>)"><i class="bi bi-calendar-plus me-2"></i>Prorrogar / reemitir boleto</button><?php endif; ?>
                             <?php if ($boletoOk): ?><button type="button" class="dropdown-item" onclick="registrarBoletos([<?= (int) $t['id'] ?>])"><i class="bi bi-upc-scan me-2"></i>Registrar boleto no banco</button><?php endif; ?>
                             <?php if ($aberto): ?><button type="button" class="dropdown-item" onclick="location.href='/receber/renegociar.php?ids[]=<?= (int) $t['id'] ?>'"><i class="bi bi-arrow-left-right me-2"></i>Renegociar</button><?php endif; ?>
                             <div class="dropdown-divider"></div>

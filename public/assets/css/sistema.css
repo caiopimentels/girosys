@@ -467,3 +467,9 @@ html[data-bs-theme="dark"] { --cor-receita: #3987e5; --cor-despesa: #d95926; }
 .linha-tempo li { display: flex; gap: .7rem; padding: .35rem 0; position: relative; }
 .linha-tempo-icone { width: 28px; height: 28px; border-radius: 50%; background: var(--surface); border: 2px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: .8rem; color: var(--text-muted); flex: 0 0 auto; z-index: 1; }
 .linha-tempo li:last-child .linha-tempo-icone { border-color: var(--accent); color: var(--accent-dark); }
+
+/* Repasses na operação: campo desmarcado deixa o clique passar para a linha (marca). */
+#corpo-adiantamentos input[data-usado]:disabled { pointer-events: none; }
+#corpo-adiantamentos .quitar-resto { display: flex; gap: .3rem; align-items: center; margin-top: .3rem; font-size: .75rem; color: var(--bs-secondary-color); white-space: nowrap; cursor: pointer; }
+#corpo-adiantamentos .quitar-resto[hidden] { display: none; }
+#corpo-adiantamentos .quitar-resto .form-check-input { margin: 0; flex: none; }

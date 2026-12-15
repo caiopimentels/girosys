@@ -15,6 +15,7 @@
     let liquidoTitulos = 0; // líquido dos títulos já na tabela (o lote seguinte cobre o que falta)
     // Despesas a deixar marcadas quando a lista do cliente chegar: id => valor usado.
     let marcarAoCarregar = new Map(estado.adiantamentos.map((a) => [String(a.id), a.valor_usado]));
+    let quitarAoCarregar = new Set(estado.adiantamentos.filter((a) => a.quitar_resto).map((a) => String(a.id)));
 
     const arred = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
     const reais = (n) => Moeda.reais(n);
@@ -218,7 +219,9 @@
     function listarAdiantamentos(cliente) {
         // Guarda o que já estava marcado, para não perder ao recarregar a lista.
         corpoAdiant.querySelectorAll('tr[data-id]').forEach((tr) => {
-            if ($('.marcar', tr).checked) marcarAoCarregar.set(tr.dataset.id, Moeda.ler($('[data-usado]', tr).value));
+            if (!$('.marcar', tr).checked) return;
+            marcarAoCarregar.set(tr.dataset.id, Moeda.ler($('[data-usado]', tr).value));
+            if ($('[data-quitar]', tr).checked) quitarAoCarregar.add(tr.dataset.id);
         });
         const itens = cliente ? cliente.adiantamentos : [];
         if (!cliente) {
@@ -242,7 +245,8 @@
                     <td>${escapar(a.descricao) || '-'}</td>
                     <td>${escapar(a.conta) || '—'}</td>
                     <td class="text-end text-num">${reais(a.em_aberto)}</td>
-                    <td><input type="text" class="form-control form-control-sm text-end" name="adiantamentos[${i}][valor_usado]" data-usado data-envia data-moeda inputmode="decimal" value="${Moeda.formatar(usado)}"></td>
+                    <td><input type="text" class="form-control form-control-sm text-end" name="adiantamentos[${i}][valor_usado]" data-usado data-envia data-moeda inputmode="decimal" value="${Moeda.formatar(usado)}">
+                        <label class="quitar-resto" hidden title="O que falta deste repasse fica como quitado (perdoado) ao gravar"><input type="checkbox" class="form-check-input" name="adiantamentos[${i}][quitar_resto]" value="1" data-quitar data-envia ${quitarAoCarregar.has(String(a.id)) ? 'checked' : ''}> quitar resto <span data-resto></span></label></td>
                     <td class="calc text-end" data-saida="dias">-</td>
                     <td class="calc text-end" data-saida="juros">-</td>
                     <td class="calc text-end fw-semibold" data-saida="corrigido">-</td>`;
@@ -250,14 +254,19 @@
             });
         }
         marcarAoCarregar = new Map();
+        quitarAoCarregar = new Set();
         recalcular();
     }
     corpoAdiant.addEventListener('click', (ev) => {
         const tr = ev.target.closest('tr[data-id]');
-        if (!tr || ev.target.matches('input')) return;
+        if (!tr || ev.target.closest('input, label')) return;
         const c = $('.marcar', tr);
+        // Clique no valor (cinza enquanto desmarcado) marca a linha e já deixa digitar.
+        const noValor = ev.target.closest('td') === $('[data-usado]', tr).closest('td');
+        if (noValor && c.checked) return;
         c.checked = !c.checked;
         recalcular();
+        if (noValor && c.checked) $('[data-usado]', tr).select();
     });
     corpoAdiant.addEventListener('input', recalcular);
     corpoAdiant.addEventListener('change', recalcular);
@@ -321,6 +330,11 @@
             tr.classList.toggle('table-success', marcado);
             const usado = Moeda.ler($('[data-usado]', tr).value);
             $('[data-usado]', tr).classList.toggle('is-invalid', marcado && usado > Number(tr.dataset.emAberto) + 0.004);
+            // Usou menos que o aberto: pode dar o resto como quitado (ex.: faltaram R$ 5,00).
+            const resto = arred(Number(tr.dataset.emAberto) - usado);
+            $('.quitar-resto', tr).hidden = !(marcado && usado > 0 && resto > 0.004);
+            $('[data-resto]', tr).textContent = reais(resto);
+            if ($('.quitar-resto', tr).hidden) $('[data-quitar]', tr).disabled = true;
             if (!marcado) { ['dias', 'juros', 'corrigido'].forEach((k) => ($(`[data-saida="${k}"]`, tr).textContent = '-')); return; }
             const dias = Math.max(0, diasEntre(tr.dataset.data, base));
             const j = juros(usado, taxa, dias);

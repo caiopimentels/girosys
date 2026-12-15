@@ -100,7 +100,7 @@ function registrarAdiantamento(PDO $pdo, int $clienteId, string $data, float $va
  * Grava a operação. $dados:
  *   cliente_id, data_base, taxa, dias_compensacao, observacao,
  *   titulos[]: tipo, emitente_nome, emitente_documento, banco_titulo, numero_titulo, valor, vencimento, conta_destino_id, observacao
- *   adiantamentos[]: id, valor_usado
+ *   adiantamentos[]: id, valor_usado, quitar_resto (o que sobrar do repasse é dado como quitado)
  *   pagamento_cliente ('pago' | 'agendado'), data_pagamento_cliente, conta_pagamento_id,
  *   valor_pago_cliente, resto_cliente ('desconto' | 'agendar'), vencimento_resto_cliente (pago a menor)
  *   (diferença a favor do cliente: paga agora ou agendada como conta a pagar)
@@ -163,7 +163,9 @@ function salvarOperacao(PDO $pdo, array $dados): int
             if ($usado > (float) $abertos[$id]['em_aberto'] + 0.004) {
                 throw new InvalidArgumentException('Repasse de ' . formatDate($abertos[$id]['data']) . ': em aberto só ' . formatMoney($abertos[$id]['em_aberto']) . '.');
             }
-            $adiantamentos[] = ['id' => $id, 'data' => $abertos[$id]['data'], 'valor_usado' => $usado];
+            // Resto perdoado: o repasse fica quitado mesmo usando menos que o aberto.
+            $perdoado = !empty($a['quitar_resto']) ? max(0.0, round((float) $abertos[$id]['em_aberto'] - $usado, 2)) : 0.0;
+            $adiantamentos[] = ['id' => $id, 'data' => $abertos[$id]['data'], 'valor_usado' => $usado, 'valor_perdoado' => $perdoado];
         }
 
         $calc = calcularOperacao($dataBase, $taxa, $diasComp, $titulos, $adiantamentos);
@@ -214,11 +216,11 @@ function salvarOperacao(PDO $pdo, array $dados): int
         }
         copiarNossoNumero($pdo, $idsTitulos);
 
-        $insUso = $pdo->prepare('INSERT INTO operacao_adiantamentos (operacao_id, adiantamento_id, valor_usado, dias, juros) VALUES (?, ?, ?, ?, ?)');
+        $insUso = $pdo->prepare('INSERT INTO operacao_adiantamentos (operacao_id, adiantamento_id, valor_usado, valor_perdoado, dias, juros) VALUES (?, ?, ?, ?, ?, ?)');
         $updUso = $pdo->prepare('UPDATE adiantamentos SET valor_utilizado = valor_utilizado + ? WHERE id = ?');
         foreach ($calc['adiantamentos'] as $a) {
-            $insUso->execute([$operacaoId, $a['id'], $a['valor_usado'], $a['dias'], $a['juros']]);
-            $updUso->execute([$a['valor_usado'], $a['id']]);
+            $insUso->execute([$operacaoId, $a['id'], $a['valor_usado'], $a['valor_perdoado'], $a['dias'], $a['juros']]);
+            $updUso->execute([$a['valor_usado'] + $a['valor_perdoado'], $a['id']]);
         }
 
         $stmt = $pdo->prepare('SELECT nome FROM pessoas WHERE id = ?');
@@ -391,7 +393,7 @@ function excluirOperacao(PDO $pdo, int $operacaoId): void
 
     $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare('SELECT adiantamento_id, valor_usado FROM operacao_adiantamentos WHERE operacao_id = ?');
+        $stmt = $pdo->prepare('SELECT adiantamento_id, valor_usado + valor_perdoado AS valor_usado FROM operacao_adiantamentos WHERE operacao_id = ?');
         $stmt->execute([$operacaoId]);
         $upd = $pdo->prepare('UPDATE adiantamentos SET valor_utilizado = GREATEST(0, valor_utilizado - ?) WHERE id = ?');
         foreach ($stmt->fetchAll() as $u) {
