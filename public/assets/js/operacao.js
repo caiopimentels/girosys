@@ -387,7 +387,13 @@
         const resto = !agendado && pagoDigitado > 0 ? arred(saldo - pagoDigitado - extras) : 0;
         $('#bloco-resto').style.display = resto > 0 ? '' : 'none';
         $('#r-resto').textContent = reais(resto);
-        $('#valor_pago_cliente').classList.toggle('is-invalid', !agendado && (totalPago > saldo + 0.004 || (temExtras && pagoDigitado <= 0 && extras >= saldo - 0.004)));
+        $('#valor_pago_cliente').classList.toggle('is-invalid', !agendado && temExtras && pagoDigitado <= 0 && extras >= saldo - 0.004);
+        // Pagou a mais: o que passou vira repasse ao cliente (sai da conta principal).
+        const aMais = !agendado && saldo > 0 ? arred(totalPago - saldo) : 0;
+        $('#bloco-a-mais').style.display = aMais > 0.004 ? '' : 'none';
+        $('#r-a-mais').textContent = reais(aMais);
+        $('#r-a-mais-2').textContent = reais(aMais);
+        $('#btn-perdoar-repasse').style.display = corpoAdiant.querySelector('.marcar:checked') ? '' : 'none';
         $('#vencimento_resto_cliente').required = resto > 0 && $('#resto-agendar').checked;
         $('#vencimento_resto_cliente').disabled = !(resto > 0 && $('#resto-agendar').checked);
         $('#bloco-residual').style.display = saldo < 0 ? '' : 'none';
@@ -408,6 +414,42 @@
     }
     document.querySelectorAll('[name="pagamento_cliente"], [name="resto_cliente"]').forEach((r) => r.addEventListener('change', recalcular));
     $('#valor_pago_cliente').addEventListener('input', recalcular);
+
+    // Pagou a mais com repasse marcado: em vez de virar repasse novo, usa
+    // menos do repasse (o que sobrou do líquido) e perdoa o resto dele.
+    // Ex.: líquido 10.076,79, pagou 10.000,00 → os 76,79 quitam o repasse
+    // de 100,71 (corrigido) e o que faltar fica como quitado.
+    $('#btn-perdoar-repasse').addEventListener('click', () => {
+        const base = $('#data_base').value, taxa = taxaAtual();
+        const marcadas = [...corpoAdiant.querySelectorAll('tr[data-id]')].filter((tr) => $('.marcar', tr).checked);
+        const extras = arred([...document.querySelectorAll('#pagamentos-extra [data-extra-valor]')].reduce((t, c) => t + Moeda.ler(c.value), 0));
+        const digitado = Moeda.ler($('#valor_pago_cliente').value);
+        let sobra = arred(digitado + extras - Math.max(0, liquidoTitulos - repassesCorrigidos)); // o que passou da diferença
+        // Tira do último repasse marcado para o primeiro.
+        for (const tr of marcadas.reverse()) {
+            if (sobra <= 0.004) break;
+            const campoUsado = $('[data-usado]', tr);
+            const usado = Moeda.ler(campoUsado.value);
+            const fator = 1 + taxa / 100 / 30 * Math.max(0, diasEntre(tr.dataset.data, base));
+            const corrigido = arred(usado + juros(usado, taxa, Math.max(0, diasEntre(tr.dataset.data, base))));
+            const alvo = Math.max(0, arred(corrigido - sobra));
+            // Maior valor usado cujo corrigido não passa do alvo (acerta os centavos).
+            let novo = Math.floor(alvo / fator * 100) / 100;
+            const corr = (v) => arred(v + juros(v, taxa, Math.max(0, diasEntre(tr.dataset.data, base))));
+            while (corr(arred(novo + 0.01)) <= alvo + 0.004) novo = arred(novo + 0.01);
+            sobra = arred(sobra - (corrigido - corr(novo)));
+            if (novo <= 0) { $('.marcar', tr).checked = false; continue; }
+            campoUsado.value = Moeda.formatar(novo);
+            $('[data-quitar]', tr).checked = true;
+        }
+        recalcular();
+        // Centavos que não fecharam por arredondamento: a conta principal paga o exato.
+        const saldoNovo = arred(liquidoTitulos - repassesCorrigidos);
+        if (digitado > 0 && arred(digitado + extras - saldoNovo) > 0 && arred(digitado + extras - saldoNovo) < 0.05) {
+            $('#valor_pago_cliente').value = Moeda.formatar(arred(saldoNovo - extras));
+            recalcular();
+        }
+    });
 
     // Pagamento ao cliente dividido em mais de uma conta.
     let seqExtra = 0;

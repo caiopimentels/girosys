@@ -328,6 +328,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <div class="mt-1 nao-imprimir"><a href="/pagar/baixar.php?id=<?= (int) $cp['id'] ?>" class="btn btn-sm btn-outline-success"><i class="bi bi-cash-coin"></i> Pagar agora</a></div><?php endif; ?></div>
             <?php endif; ?>
             <?php if ($pagCliente['situacao'] === 'nao_lancado'): ?><span class="badge text-bg-warning">A pagar</span> pagamento não lançado
+            <?php elseif ($sobra && $sobra['conta_id']): ?><div>+ <?= formatMoney($sobra['valor']) ?> pago a mais: virou repasse em aberto do cliente</div>
             <?php elseif ($sobra): ?>Ficou como saldo devedor (repasse em aberto)
             <?php elseif ($residual): ?><a href="/receber/baixar.php?id=<?= (int) $residual['id'] ?>">Conta a receber</a> vencendo <?= formatDate($residual['data_vencimento']) ?> · <?= badgeStatus(statusTelaReceber($residual)) ?><?php endif; ?>
         </div>

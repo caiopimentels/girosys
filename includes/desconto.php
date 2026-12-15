@@ -302,11 +302,20 @@ function registrarPagamentoCliente(PDO $pdo, int $operacaoId, string $modo, stri
             throw new InvalidArgumentException('As outras contas já cobrem a diferença ao cliente: tire uma delas ou diminua os valores.');
         }
         $pago = round($principal + $totalExtras, 2);
-        if ($pago > $diferenca + 0.004) {
-            throw new InvalidArgumentException('Valor pago (' . formatMoney($pago) . ') maior que a diferença ao cliente (' . formatMoney($diferenca) . '). O que passou é um repasse: lance em Repasses.');
+        // Pagou a mais (ex.: 9.975,78 → 10.000,00): o que passou sai da conta
+        // principal como repasse ao cliente (em aberto, desconta na próxima operação).
+        $aMais = max(0.0, round($pago - $diferenca, 2));
+        if ($aMais > 0 && $principal - $aMais < -0.004) {
+            throw new InvalidArgumentException('O valor pago a mais (' . formatMoney($aMais) . ') sai da conta principal, mas ela pagou só ' . formatMoney($principal) . '. Ajuste os valores das contas.');
         }
+        $pago = min($pago, $diferenca);
         $falta = round($diferenca - $pago, 2);
-        lancarMovimentacao($pdo, $contaId, $data, 'saida', $principal, "Operação #{$operacaoId} · pago a {$op['cliente_nome']}", 'operacao', $operacaoId);
+        if ($principal - $aMais > 0.004) {
+            lancarMovimentacao($pdo, $contaId, $data, 'saida', round($principal - $aMais, 2), "Operação #{$operacaoId} · pago a {$op['cliente_nome']}", 'operacao', $operacaoId);
+        }
+        if ($aMais > 0) {
+            registrarAdiantamento($pdo, (int) $op['cliente_id'], $data, $aMais, $contaId, "Pago a mais na operação #{$operacaoId}", $operacaoId);
+        }
         foreach ($partes as [$xConta, $xValor]) {
             lancarMovimentacao($pdo, $xConta, $data, 'saida', $xValor, "Operação #{$operacaoId} · pago a {$op['cliente_nome']} (parte)", 'operacao', $operacaoId);
         }
@@ -366,6 +375,15 @@ function desfazerPagamentoCliente(PDO $pdo, int $operacaoId): void
     if ($cpId = $stmt->fetchColumn()) {
         throw new InvalidArgumentException('O pagamento agendado (conta a pagar #' . $cpId . ') já tem valor pago: estorne lá em Contas a pagar antes.');
     }
+    $stmt = $pdo->prepare('SELECT id, valor_utilizado FROM adiantamentos WHERE operacao_origem_id = ? AND conta_id IS NOT NULL');
+    $stmt->execute([$operacaoId]);
+    if ($aMais = $stmt->fetch()) {
+        if ((float) $aMais['valor_utilizado'] > 0) {
+            throw new InvalidArgumentException('O valor pago a mais nesta operação virou repasse e já foi usado em outra operação: exclua aquela primeiro.');
+        }
+        removerMovimentacoes($pdo, 'adiantamento', (int) $aMais['id']);
+        $pdo->prepare('DELETE FROM adiantamentos WHERE id = ?')->execute([$aMais['id']]);
+    }
     $pdo->prepare('DELETE FROM contas_pagar WHERE operacao_id = ?')->execute([$operacaoId]);
     removerMovimentacoes($pdo, 'operacao', $operacaoId);
     $pdo->prepare('UPDATE operacoes SET valor_pago_cliente = 0, desconto_pagamento = 0, conta_pagamento_id = NULL WHERE id = ?')->execute([$operacaoId]);
@@ -383,7 +401,7 @@ function excluirOperacao(PDO $pdo, int $operacaoId): void
     $stmt->execute([$operacaoId]);
     $sobra = $stmt->fetch();
     if ($sobra && (float) $sobra['valor_utilizado'] > 0) {
-        throw new InvalidArgumentException('O saldo devedor desta operação já foi usado em outra operação. Exclua aquela primeiro.');
+        throw new InvalidArgumentException('O repasse que nasceu desta operação (saldo devedor ou pago a mais) já foi usado em outra operação. Exclua aquela primeiro.');
     }
     $stmt = $pdo->prepare("SELECT id FROM contas_pagar WHERE operacao_id = ? AND (valor_pago > 0 OR status = 'pago')");
     $stmt->execute([$operacaoId]);
@@ -400,6 +418,7 @@ function excluirOperacao(PDO $pdo, int $operacaoId): void
             $upd->execute([$u['valor_usado'], $u['adiantamento_id']]);
         }
         if ($sobra) {
+            removerMovimentacoes($pdo, 'adiantamento', (int) $sobra['id']); // pago a mais teve saída de conta
             $pdo->prepare('DELETE FROM adiantamentos WHERE id = ?')->execute([$sobra['id']]);
         }
         removerMovimentacoes($pdo, 'operacao', $operacaoId);

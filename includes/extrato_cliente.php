@@ -9,6 +9,7 @@
 //   + arredondamento (parte da diferença que não paguei)    débito
 //   − títulos entregues na operação (valor líquido)         crédito
 //   − residual da operação recebido                         crédito
+// O valor pago a mais numa operação entra como repasse (saiu de conta).
 // O "saldo devedor" de operação (repasse sem saída de conta) e o residual
 // lançado como conta a receber não entram: já estão no saldo corrido.
 
@@ -20,7 +21,7 @@ function lancamentosExtratoCliente(PDO $pdo, int $clienteId, string $ate): array
         "SELECT a.*, c.nome AS conta_nome, pg.nome AS pagador_nome, r.juros AS titulo_juros, r.operacao_id AS titulo_operacao
          FROM adiantamentos a LEFT JOIN contas_bancarias c ON c.id = a.conta_id LEFT JOIN pessoas pg ON pg.id = a.pagador_id
          LEFT JOIN contas_receber r ON r.id = a.titulo_origem_id
-         WHERE a.cliente_id = ? AND a.operacao_origem_id IS NULL AND a.data <= ?"
+         WHERE a.cliente_id = ? AND (a.operacao_origem_id IS NULL OR a.conta_id IS NOT NULL) AND a.data <= ?"
     );
     $stmt->execute([$clienteId, $ate]);
     foreach ($stmt->fetchAll() as $a) {

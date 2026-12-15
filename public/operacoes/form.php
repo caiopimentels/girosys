@@ -321,6 +321,11 @@ require __DIR__ . '/../../includes/layout_header.php';
                         <?php // Pagou uma parte por outra(s) conta(s) (assets/js/operacao.js monta as linhas). ?>
                         <div id="pagamentos-extra"></div>
                         <button type="button" class="btn btn-link btn-sm p-0 mt-1" id="btn-pagamento-extra"><i class="bi bi-plus-lg"></i> Pagar parte por outra conta</button>
+                        <div id="bloco-a-mais" class="mt-2 p-2 rounded bg-body-tertiary small" style="display: none;">
+                            Pagou <strong id="r-a-mais">R$ 0,00</strong> a mais: esse valor vira um <strong>repasse em aberto</strong> do cliente (sai da conta principal) e entra para descontar na próxima operação.
+                            <button type="button" class="btn btn-sm btn-outline-secondary w-100 mt-2" id="btn-perdoar-repasse" style="display: none;">
+                                <i class="bi bi-magic"></i> Não: abater <span id="r-a-mais-2">R$ 0,00</span> a menos do repasse marcado e dar o resto dele como quitado</button>
+                        </div>
                         <div id="bloco-resto" class="mt-2 p-2 rounded bg-body-tertiary" style="display: none;">
                             <div class="small fw-semibold mb-1">Faltam <span id="r-resto">R$ 0,00</span>:</div>
                             <div class="form-check">

@@ -15,7 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'excluir
     } elseif ($a['titulo_origem_id']) {
         flash('danger', 'Este repasse veio de um título devolvido para o cliente. Para tirar, desfaça a devolução no título.');
     } elseif ($a['operacao_origem_id']) {
-        flash('danger', 'Este é o saldo devedor da operação #' . $a['operacao_origem_id'] . '. Ele sai junto se a operação for excluída.');
+        flash('danger', 'Este repasse veio da operação #' . $a['operacao_origem_id'] . ' (' . ($a['conta_id'] ? 'pago a mais' : 'saldo devedor') . '). Ele sai junto se a operação for excluída' . ($a['conta_id'] ? ' ou se o pagamento ao cliente for desfeito' : '') . '.');
     } else {
         $pdo->beginTransaction();
         removerMovimentacoes($pdo, 'adiantamento', (int) $a['id']);
