@@ -16,13 +16,16 @@
             document.dispatchEvent(new CustomEvent('parcelas-mudou', { detail: { soma } }));
         }
 
-        // Linha nova já vem com a data um mês depois da última (o usuário ajusta).
+        // Linha nova já vem com a data um mês depois da última (o usuário ajusta);
+        // com data-mesma-data na tabela, no mesmo dia da última.
         function adicionar(valores = {}) {
             corpo.insertAdjacentHTML('beforeend', modelo.innerHTML.replaceAll('__i', seq++));
             const linha = corpo.lastElementChild;
             const ultimaData = [...corpo.querySelectorAll('input[type="date"]')].slice(-2, -1)[0];
             const data = linha.querySelector('input[type="date"]');
-            if (data && !valores.data && ultimaData && ultimaData.value) {
+            if (data && !valores.data && ultimaData && ultimaData.value && tabela.hasAttribute('data-mesma-data')) {
+                data.value = ultimaData.value; // mesmo dia (ex.: saiu picado de várias contas)
+            } else if (data && !valores.data && ultimaData && ultimaData.value) {
                 const [a, m, d] = ultimaData.value.split('-').map(Number);
                 const fim = new Date(Date.UTC(a, m + 1, 0)).getUTCDate();
                 data.value = new Date(Date.UTC(a, m, Math.min(d, fim))).toISOString().slice(0, 10);

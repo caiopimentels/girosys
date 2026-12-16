@@ -238,11 +238,12 @@
                 tr.dataset.id = a.id;
                 tr.dataset.data = a.data;
                 tr.dataset.emAberto = a.em_aberto;
+                if (a.credito) tr.dataset.credito = '1';
                 tr.className = 'cursor-pointer';
                 tr.innerHTML = `
                     <td><input type="checkbox" class="form-check-input marcar" ${marcado ? 'checked' : ''}><input type="hidden" name="adiantamentos[${i}][id]" value="${a.id}" data-envia></td>
                     <td class="text-num">${escapar(a.data_br)}</td>
-                    <td>${escapar(a.descricao) || '-'}</td>
+                    <td>${a.credito ? '<span class="badge text-bg-success me-1" title="Crédito a favor do cliente: soma no que ele recebe, sem correção">Crédito</span>' : ''}${escapar(a.descricao) || '-'}</td>
                     <td>${escapar(a.conta) || '—'}</td>
                     <td class="text-end text-num">${reais(a.em_aberto)}</td>
                     <td><input type="text" class="form-control form-control-sm text-end" name="adiantamentos[${i}][valor_usado]" data-usado data-envia data-moeda inputmode="decimal" value="${Moeda.formatar(usado)}">
@@ -323,9 +324,13 @@
             bruto += valor; totJuros += j; liquido += arred(valor - j);
         });
 
-        let adiant = 0, adiantJuros = 0, corrigido = 0;
+        let adiant = 0, adiantJuros = 0, corrigido = 0, livre = 0;
         corpoAdiant.querySelectorAll('tr[data-id]').forEach((tr) => {
             const marcado = $('.marcar', tr).checked;
+            const credito = tr.dataset.credito === '1';
+            // O que sobra em aberto (corrigido) pode abater a diferença ao cliente.
+            const sobraRepasse = credito ? 0 : marcado ? ($('[data-quitar]', tr).checked ? 0 : Math.max(0, arred(Number(tr.dataset.emAberto) - Moeda.ler($('[data-usado]', tr).value)))) : Number(tr.dataset.emAberto);
+            livre += arred(sobraRepasse + juros(sobraRepasse, taxa, Math.max(0, diasEntre(tr.dataset.data, base))));
             tr.querySelectorAll('[data-envia]').forEach((c) => (c.disabled = !marcado));
             tr.classList.toggle('table-success', marcado);
             const usado = Moeda.ler($('[data-usado]', tr).value);
@@ -336,12 +341,14 @@
             $('[data-resto]', tr).textContent = reais(resto);
             if ($('.quitar-resto', tr).hidden) $('[data-quitar]', tr).disabled = true;
             if (!marcado) { ['dias', 'juros', 'corrigido'].forEach((k) => ($(`[data-saida="${k}"]`, tr).textContent = '-')); return; }
-            const dias = Math.max(0, diasEntre(tr.dataset.data, base));
+            // Crédito ao cliente: sem correção e com sinal trocado (soma no que ele recebe).
+            const sinal = credito ? -1 : 1;
+            const dias = credito ? 0 : Math.max(0, diasEntre(tr.dataset.data, base));
             const j = juros(usado, taxa, dias);
-            $('[data-saida="dias"]', tr).textContent = dias;
-            $('[data-saida="juros"]', tr).textContent = Moeda.formatar(j);
-            $('[data-saida="corrigido"]', tr).textContent = Moeda.formatar(usado + j);
-            adiant += usado; adiantJuros += j; corrigido += arred(usado + j);
+            $('[data-saida="dias"]', tr).textContent = credito ? '-' : dias;
+            $('[data-saida="juros"]', tr).textContent = credito ? '-' : Moeda.formatar(j);
+            $('[data-saida="corrigido"]', tr).textContent = Moeda.formatar(sinal * (usado + j));
+            adiant += sinal * usado; adiantJuros += j; corrigido += arred(sinal * (usado + j));
         });
 
         repassesCorrigidos = corrigido;
@@ -368,10 +375,19 @@
             $('#r-saldo-ajuda').textContent = 'Desconto direto: o cliente recebe o líquido.';
         }
         $('#bloco-pagar').style.display = saldo > 0 ? '' : 'none';
+        // Abater do que ele me deve: a diferença entra nos repasses em aberto (não marcados) ao gravar.
+        $('#opcao-abater').style.display = livre > 0.004 ? '' : 'none';
+        if (livre <= 0.004 && $('#pagamento-abater').checked) $('#pagamento-pago').checked = true;
+        const abater = saldo > 0 && $('#pagamento-abater').checked;
+        $('#bloco-pagar-campos').style.display = abater ? 'none' : '';
+        $('#bloco-abater').style.display = abater ? '' : 'none';
+        $('#bloco-abater').innerHTML = abater ? (livre >= saldo - 0.004
+            ? `Os ${reais(saldo)} quitam parte do que ele deve (${reais(livre)} corrigido até a data base). Não sai dinheiro de conta.`
+            : `Abate ${reais(livre)} (tudo o que ele deve) e ainda ficam <strong>${reais(arred(saldo - livre))}</strong> a pagar: lance na tela da operação depois de gravar.`) : '';
         const agendado = $('#pagamento-agendado').checked;
         $('#rotulo-data-pagamento').textContent = agendado ? 'Pagar em (data prevista)' : 'Pago em';
         $('#data_pagamento_cliente').required = saldo > 0 && agendado;
-        $('#conta_pagamento_id').required = saldo > 0 && !agendado;
+        $('#conta_pagamento_id').required = saldo > 0 && !agendado && !abater;
         $('#conta_pagamento_id').options[0].textContent = agendado ? 'Sai de qual conta? (opcional)' : 'Sai de qual conta?';
         // Pago a menor (ex.: 4.027,05 → 4.000,00): o que falta é arredondamento ou fica devendo.
         $('#bloco-valor-pago').style.display = agendado ? 'none' : '';
@@ -379,21 +395,21 @@
         const extras = arred([...document.querySelectorAll('#pagamentos-extra [data-extra-valor]')].reduce((t, c) => t + Moeda.ler(c.value), 0));
         const temExtras = !!document.querySelector('#pagamentos-extra .pagamento-extra');
         // Agendado ou sem nada a pagar: as outras contas não valem (nem bloqueiam o envio).
-        document.querySelectorAll('#pagamentos-extra select, #pagamentos-extra input').forEach((c) => (c.disabled = agendado || saldo <= 0));
+        document.querySelectorAll('#pagamentos-extra select, #pagamentos-extra input').forEach((c) => (c.disabled = agendado || abater || saldo <= 0));
         $('#rotulo-valor-pago').innerHTML = temExtras ? 'Valor desta conta <span class="text-muted">(vazio = o que falta)</span>' : 'Valor pago <span class="text-muted">(se pagou diferente)</span>';
         $('#valor_pago_cliente').placeholder = reais(Math.max(0, arred(saldo - extras)));
         const pagoDigitado = Moeda.ler($('#valor_pago_cliente').value);
         const totalPago = arred((pagoDigitado > 0 ? pagoDigitado : Math.max(0, saldo - extras)) + extras);
-        const resto = !agendado && pagoDigitado > 0 ? arred(saldo - pagoDigitado - extras) : 0;
+        const resto = !agendado && !abater && pagoDigitado > 0 ? arred(saldo - pagoDigitado - extras) : 0;
         $('#bloco-resto').style.display = resto > 0 ? '' : 'none';
         $('#r-resto').textContent = reais(resto);
         $('#valor_pago_cliente').classList.toggle('is-invalid', !agendado && temExtras && pagoDigitado <= 0 && extras >= saldo - 0.004);
         // Pagou a mais: o que passou vira repasse ao cliente (sai da conta principal).
-        const aMais = !agendado && saldo > 0 ? arred(totalPago - saldo) : 0;
+        const aMais = !agendado && !abater && saldo > 0 ? arred(totalPago - saldo) : 0;
         $('#bloco-a-mais').style.display = aMais > 0.004 ? '' : 'none';
         $('#r-a-mais').textContent = reais(aMais);
         $('#r-a-mais-2').textContent = reais(aMais);
-        $('#btn-perdoar-repasse').style.display = corpoAdiant.querySelector('.marcar:checked') ? '' : 'none';
+        $('#btn-perdoar-repasse').style.display = [...corpoAdiant.querySelectorAll('tr[data-id]:not([data-credito]) .marcar')].some((c) => c.checked) ? '' : 'none';
         $('#vencimento_resto_cliente').required = resto > 0 && $('#resto-agendar').checked;
         $('#vencimento_resto_cliente').disabled = !(resto > 0 && $('#resto-agendar').checked);
         $('#bloco-residual').style.display = saldo < 0 ? '' : 'none';
@@ -421,7 +437,7 @@
     // de 100,71 (corrigido) e o que faltar fica como quitado.
     $('#btn-perdoar-repasse').addEventListener('click', () => {
         const base = $('#data_base').value, taxa = taxaAtual();
-        const marcadas = [...corpoAdiant.querySelectorAll('tr[data-id]')].filter((tr) => $('.marcar', tr).checked);
+        const marcadas = [...corpoAdiant.querySelectorAll('tr[data-id]')].filter((tr) => $('.marcar', tr).checked && tr.dataset.credito !== '1');
         const extras = arred([...document.querySelectorAll('#pagamentos-extra [data-extra-valor]')].reduce((t, c) => t + Moeda.ler(c.value), 0));
         const digitado = Moeda.ler($('#valor_pago_cliente').value);
         let sobra = arred(digitado + extras - Math.max(0, liquidoTitulos - repassesCorrigidos)); // o que passou da diferença

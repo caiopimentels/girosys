@@ -22,7 +22,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['acao'] ?? '', ['pa
     $pdo->beginTransaction();
     try {
         if ($_POST['acao'] === 'pagamento_cliente') {
-            $modo = input('pagamento_cliente') === 'agendado' ? 'agendado' : 'pago';
+            $modo = in_array(input('pagamento_cliente'), ['agendado', 'abater'], true) ? input('pagamento_cliente') : 'pago';
+        }
+        if ($_POST['acao'] === 'pagamento_cliente' && $modo === 'abater') {
+            $abatido = abaterDiferencaEmRepasses($pdo, $id);
+            registrarAtividade('operacoes', 'pagamento', 'Diferença ao cliente abatida dos repasses: ' . resumoOperacaoAuditoria($pdo, $id) . descricaoPagamentoClienteAuditoria($pdo, $id));
+            $stmt = $pdo->prepare('SELECT * FROM operacoes WHERE id = ?');
+            $stmt->execute([$id]);
+            $resta = pagamentoClienteOperacao($pdo, $stmt->fetch());
+            flash('success', formatMoney($abatido) . ' abatido dos repasses em aberto do cliente.'
+                . ($resta['situacao'] === 'nao_lancado' ? ' Os repasses não cobriram tudo: ainda falta lançar ' . formatMoney($resta['falta']) . ' ao cliente.' : ''));
+        } elseif ($_POST['acao'] === 'pagamento_cliente') {
             $data = dataInput('data_pagamento_cliente') ?? throw new InvalidArgumentException($modo === 'pago' ? 'Informe a data do pagamento.' : 'Informe a data prevista.');
             registrarPagamentoCliente($pdo, $id, $modo, $data, idOuNull($_POST['conta_pagamento_id'] ?? null),
                 decimalInput('valor_pago_cliente') ?: null, input('resto_cliente') === 'agendar' ? 'agendar' : 'desconto', dataInput('vencimento_resto_cliente'));
@@ -82,7 +92,7 @@ $residual = current(array_filter($titulos, fn ($t) => $t['juros'] === null)) ?: 
 $titulos = array_values(array_filter($titulos, fn ($t) => $t['juros'] !== null));
 
 $stmt = $pdo->prepare(
-    'SELECT oa.*, a.data, a.descricao, c.nome AS conta_nome
+    'SELECT oa.*, a.data, a.descricao, a.credito, c.nome AS conta_nome
      FROM operacao_adiantamentos oa JOIN adiantamentos a ON a.id = oa.adiantamento_id LEFT JOIN contas_bancarias c ON c.id = a.conta_id
      WHERE oa.operacao_id = ? ORDER BY a.data'
 );
@@ -94,6 +104,9 @@ $stmt->execute([$id]);
 $sobra = $stmt->fetch();
 
 $pagCliente = pagamentoClienteOperacao($pdo, $op);
+// O que o cliente ainda me deve em repasses: a diferença pode ser abatida dali.
+$devendoRepasses = round(array_sum(array_column(array_filter(adiantamentosEmAberto($pdo, (int) $op['cliente_id']), fn ($a) => (int) $a['operacao_origem_id'] !== (int) $op['id']), 'em_aberto')), 2);
+$abatido = round(array_sum(array_map(fn ($u) => $u['abatimento'] ? (float) $u['valor_usado'] + (float) $u['juros'] : 0, $usados)), 2);
 // De quais contas saiu o pagamento ao cliente (pode ter sido dividido).
 $stmt = $pdo->prepare("SELECT c.nome, SUM(m.valor) AS valor FROM movimentacoes m JOIN contas_bancarias c ON c.id = m.conta_id
     WHERE m.origem = 'operacao' AND m.origem_id = ? AND m.tipo = 'saida' GROUP BY c.id, c.nome ORDER BY MIN(m.id)");
@@ -281,6 +294,7 @@ require __DIR__ . '/../../includes/layout_header.php';
         <div class="col-md-4">
             <div class="form-check"><input type="radio" class="form-check-input" name="pagamento_cliente" id="pc-pago" value="pago" checked><label class="form-check-label small" for="pc-pago">Já foi pago (sai da conta)</label></div>
             <div class="form-check"><input type="radio" class="form-check-input" name="pagamento_cliente" id="pc-agendado" value="agendado"><label class="form-check-label small" for="pc-agendado">Agendar (vira conta a pagar)</label></div>
+            <?php if ($devendoRepasses > 0): ?><div class="form-check"><input type="radio" class="form-check-input" name="pagamento_cliente" id="pc-abater" value="abater"><label class="form-check-label small" for="pc-abater">Abater do que ele me deve <span class="text-muted">(<?= formatMoney($devendoRepasses) ?> em repasses em aberto)</span></label></div><?php endif; ?>
         </div>
         <div class="col-md-3"><label class="form-label small mb-0">Data (paga ou prevista)</label><input type="date" name="data_pagamento_cliente" class="form-control form-control-sm" value="<?= e($op['data_base']) ?>" required></div>
         <div class="col-md-3"><label class="form-label small mb-0">Conta</label><select name="conta_pagamento_id" class="form-select form-select-sm"><?= opcoesContas($pdo, null, 'Sai de qual conta?') ?></select></div>
@@ -293,11 +307,11 @@ require __DIR__ . '/../../includes/layout_header.php';
         </div>
     </form>
 </div></div>
-<?php elseif ($pagCliente['situacao'] !== 'sem_diferenca' && !($pagCliente['conta_pagar'] && ((float) $pagCliente['conta_pagar']['valor_pago'] > 0 || $pagCliente['conta_pagar']['status'] === 'pago'))): ?>
+<?php elseif (($pagCliente['situacao'] !== 'sem_diferenca' || $abatido > 0) && !($pagCliente['conta_pagar'] && ((float) $pagCliente['conta_pagar']['valor_pago'] > 0 || $pagCliente['conta_pagar']['status'] === 'pago'))): ?>
 <div class="text-end small mb-2 nao-imprimir">
-    <form method="post" class="d-inline" onsubmit="return confirm('<?= $pagCliente['imediato'] > 0 ? 'Desfazer o pagamento ao cliente? A saída é estornada da conta, o agendamento/arredondamento é desfeito e a diferença volta a ficar a pagar.' : 'Desfazer o agendamento? A conta a pagar é excluída.' ?>');">
+    <form method="post" class="d-inline" onsubmit="return confirm('<?= $pagCliente['imediato'] > 0 ? 'Desfazer o pagamento ao cliente? A saída é estornada da conta, o agendamento/arredondamento/abatimento é desfeito e a diferença volta a ficar a pagar.' : ($abatido > 0 ? 'Desfazer o abatimento? Os repasses voltam a ficar em aberto e a diferença volta a ficar a pagar.' : 'Desfazer o agendamento? A conta a pagar é excluída.') ?>');">
         <input type="hidden" name="acao" value="desfazer_pagamento_cliente">
-        <button class="btn btn-link btn-sm p-0 text-muted"><?= $pagCliente['imediato'] > 0 ? 'Valor errado ou não foi pago? Desfazer o pagamento ao cliente' : 'Desfazer o agendamento do pagamento ao cliente' ?></button>
+        <button class="btn btn-link btn-sm p-0 text-muted"><?= $pagCliente['imediato'] > 0 ? 'Valor errado ou não foi pago? Desfazer o pagamento ao cliente' : ($abatido > 0 ? 'Desfazer o abatimento da diferença nos repasses' : 'Desfazer o agendamento do pagamento ao cliente') ?></button>
     </form>
 </div>
 <?php endif; ?>
@@ -320,6 +334,7 @@ require __DIR__ . '/../../includes/layout_header.php';
         <div class="kpi-rotulo"><?= $op['saldo'] < 0 ? 'Cliente continua devendo' : 'Diferença ao cliente' ?></div>
         <div class="kpi-valor <?= $op['saldo'] < 0 ? 'valor-negativo' : '' ?>"><?= formatMoney(abs($op['saldo'])) ?></div>
         <div class="small text-muted">
+            <?php if ($abatido > 0): ?><div><span class="badge text-bg-info">Abatido</span> <?= formatMoney($abatido) ?> dos repasses que ele devia</div><?php endif; ?>
             <?php if ($pagCliente['imediato'] > 0): ?><div><span class="badge text-bg-success">Pago</span> <?= formatMoney($pagCliente['imediato']) ?> em <?= formatDate($pagCliente['data_imediato']) ?> de <?= e($textoContasPagamento) ?></div><?php endif; ?>
             <?php if ($pagCliente['desconto'] > 0): ?><div>Arredondamento <?= formatMoney($pagCliente['desconto']) ?> (ficou para você)</div><?php endif; ?>
             <?php if ($cp = $pagCliente['conta_pagar']): ?>
@@ -336,12 +351,19 @@ require __DIR__ . '/../../includes/layout_header.php';
     <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body"><div class="kpi-rotulo">Lucro da operação</div><div class="kpi-valor valor-positivo"><?= formatMoney($op['total_juros'] + $op['juros_emprestimo'] + $op['desconto_pagamento']) ?></div><?= $op['desconto_pagamento'] > 0 ? '<div class="small text-muted">inclui arredondamento ' . formatMoney($op['desconto_pagamento']) . '</div>' : '' ?><div class="small text-muted">Recebido até agora: <?= formatMoney($recebido) ?></div></div></div></div>
 </div>
 
+<?php
+$comBoleto = array_values(array_filter($titulos, fn ($t) => $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true)));
+?>
 <div class="secao">
-    <div class="secao-titulo"><i class="bi bi-receipt"></i> Títulos</div>
+    <div class="secao-titulo d-flex align-items-center gap-2"><i class="bi bi-receipt"></i> Títulos
+        <?php if ($comBoleto): ?><button type="button" class="btn btn-sm btn-outline-secondary ms-auto nao-imprimir" id="btn-pdfs-boletos"
+            data-itens="<?= e(json_encode(array_map(fn ($t) => ['id' => (int) $t['id'], 'nome' => $t['emitente_nome'] . ' · ' . formatDate($t['data_vencimento'])], $comBoleto))) ?>"
+            onclick="juntarPdfsBoletos(this, JSON.parse(this.dataset.itens), [], <?= e(json_encode('boletos-operacao-' . (int) $op['id'] . '.pdf')) ?>)"><i class="bi bi-file-earmark-pdf"></i> PDF dos boletos (<?= count($comBoleto) ?>)</button><?php endif; ?>
+    </div>
     <div class="card">
         <div class="table-responsive">
             <table class="table table-sm table-hover mb-0 align-middle">
-                <thead><tr><th>Tipo</th><th>Pagador</th><th>Banco / nº</th><th>Vencimento</th><th class="text-end">Valor</th><th class="text-end">Dias</th><th class="text-end">Juros</th><th class="text-end">Líquido</th><th>Conta</th><th class="nao-imprimir">Situação</th></tr></thead>
+                <thead><tr><th>Tipo</th><th>Pagador</th><th>Banco / nº</th><th>Vencimento</th><th class="text-end">Valor</th><th class="text-end">Dias</th><th class="text-end">Juros</th><th class="text-end">Líquido</th><th>Conta</th><th class="nao-imprimir">Situação</th><th class="nao-imprimir"></th></tr></thead>
                 <tbody>
                 <?php foreach ($titulos as $t): ?>
                     <tr class="cursor-pointer" data-detalhe="/receber/baixar.php?id=<?= (int) $t['id'] ?>">
@@ -355,10 +377,14 @@ require __DIR__ . '/../../includes/layout_header.php';
                         <td class="text-end text-num fw-semibold"><?= formatMoney($t['valor_liquido']) ?></td>
                         <td><?= e($t['conta_nome'] ?? '—') ?></td>
                         <td class="nao-imprimir"><?= badgeStatus(statusTelaReceber($t)) ?></td>
+                        <td class="nao-imprimir text-end text-nowrap">
+                            <?php if (in_array($t, $comBoleto, true)): ?><a href="/receber/boleto_pdf.php?id=<?= (int) $t['id'] ?>" target="_blank" class="btn btn-sm btn-link p-0 me-2" title="PDF do boleto"><i class="bi bi-file-earmark-pdf"></i></a><?php endif; ?>
+                            <?php if (in_array($t['status'], ['pendente', 'devolvido'], true)): ?><button type="button" class="btn btn-sm btn-outline-success py-0" onclick="abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['id'] ?>')">Receber</button><?php endif; ?>
+                        </td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
-                <tfoot><tr class="fw-semibold"><td colspan="4">Total</td><td class="text-end text-num"><?= formatMoney($op['total_bruto']) ?></td><td></td><td class="text-end text-num"><?= formatMoney($op['total_juros']) ?></td><td class="text-end text-num"><?= formatMoney($op['total_liquido']) ?></td><td colspan="2"></td></tr></tfoot>
+                <tfoot><tr class="fw-semibold"><td colspan="4">Total</td><td class="text-end text-num"><?= formatMoney($op['total_bruto']) ?></td><td></td><td class="text-end text-num"><?= formatMoney($op['total_juros']) ?></td><td class="text-end text-num"><?= formatMoney($op['total_liquido']) ?></td><td colspan="3"></td></tr></tfoot>
             </table>
         </div>
     </div>
@@ -375,12 +401,12 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <?php foreach ($usados as $u): ?>
                     <tr>
                         <td class="text-num"><?= formatDate($u['data']) ?></td>
-                        <td><?= e($u['descricao']) ?: '-' ?></td>
+                        <td><?= $u['credito'] ? '<span class="badge text-bg-success me-1">Crédito ao cliente</span>' : '' ?><?= e($u['descricao']) ?: ($u['credito'] ? '' : '-') ?></td>
                         <td><?= e($u['conta_nome'] ?? '—') ?></td>
-                        <td class="text-end text-num"><?= formatMoney($u['valor_usado']) ?><?php if ((float) $u['valor_perdoado'] > 0): ?><div class="small text-muted">+ <?= formatMoney($u['valor_perdoado']) ?> dado como quitado</div><?php endif; ?></td>
+                        <td class="text-end text-num"><?= formatMoney($u['valor_usado']) ?><?php if ($u['abatimento']): ?><div class="small text-muted">abatido da diferença</div><?php endif; ?><?php if ((float) $u['valor_perdoado'] > 0): ?><div class="small text-muted">+ <?= formatMoney($u['valor_perdoado']) ?> dado como quitado</div><?php endif; ?></td>
                         <td class="text-end"><?= (int) $u['dias'] ?></td>
                         <td class="text-end text-num"><?= formatMoney($u['juros']) ?></td>
-                        <td class="text-end text-num fw-semibold"><?= formatMoney($u['valor_usado'] + $u['juros']) ?></td>
+                        <td class="text-end text-num fw-semibold"><?= formatMoney(($u['credito'] ? -1 : 1) * ($u['valor_usado'] + $u['juros'])) ?></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>

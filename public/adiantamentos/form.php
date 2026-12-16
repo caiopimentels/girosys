@@ -22,6 +22,9 @@ if ($id) {
         'data' => $repasse['data'], 'valor' => formatDecimal($repasse['valor']), 'conta_id' => $repasse['conta_id'] ?: 'sem', 'descricao' => $repasse['descricao'], 'pagador_nome' => $repasse['pagador_nome'],
     ];
 }
+// Crédito ao cliente: a favor dele, sem sair dinheiro e sem correção (ex.: a
+// taxa da operação ficou maior que a combinada e, em vez de refazer tudo, dou um crédito).
+$credito = $repasse ? (bool) $repasse['credito'] : ($_SERVER['REQUEST_METHOD'] === 'POST' ? input('tipo') === 'credito' : !empty($_GET['credito']));
 $soDescricao = $repasse && ((float) $repasse['valor_utilizado'] > 0 || $repasse['operacao_origem_id'] || $repasse['titulo_origem_id']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $soDescricao) {
@@ -44,12 +47,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $clienteNome = input('cliente_nome');
     $data = dataInput('data');
     $valor = decimalInput('valor');
-    // Novo repasse: várias parcelas (boletos com datas e valores diferentes) — cada uma vira um repasse.
+    // Novo repasse: várias saídas (de contas, datas e valores diferentes) — cada uma vira um repasse.
     foreach ((array) ($_POST['parcelas'] ?? []) as $p) {
         $pData = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($p['data'] ?? '')) ? $p['data'] : '';
         $pValor = paraDecimal($p['valor'] ?? '');
         if ($pData || $pValor > 0) {
-            $parcelas[] = ['data' => $pData, 'valor' => $pValor, 'descricao' => trim((string) ($p['descricao'] ?? ''))];
+            $parcelas[] = ['data' => $pData, 'valor' => $pValor, 'descricao' => trim((string) ($p['descricao'] ?? '')), 'conta_id' => (string) ($p['conta_id'] ?? '')];
         }
     }
     // "sem" = lançamento antigo: o repasse fica em aberto, mas não mexe no saldo da conta.
@@ -65,14 +68,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $erros[] = 'Informe data e valor.';
     }
     if (!$id && !$parcelas) {
-        $erros[] = 'Informe a data e o valor de pelo menos uma parcela.';
+        $erros[] = 'Informe a data e o valor de pelo menos ' . ($credito ? 'um crédito.' : 'uma saída.');
     }
-    foreach ($parcelas as $n => $p) {
+    foreach ($parcelas as $n => &$p) {
         if (!$p['data'] || $p['valor'] <= 0) {
-            $erros[] = 'Parcela ' . ($n + 1) . ': informe data e valor.';
+            $erros[] = 'Linha ' . ($n + 1) . ': informe data e valor.';
+        }
+        // Conta da linha; em branco = a de cima.
+        $p['sem'] = $credito || ($p['conta_id'] === '' ? $semConta : $p['conta_id'] === 'sem');
+        $p['conta'] = $p['sem'] ? null : ($p['conta_id'] === '' ? $contaId : idOuNull($p['conta_id']));
+        if (!$p['sem'] && !$p['conta']) {
+            $erros[] = 'Linha ' . ($n + 1) . ': escolha de qual conta saiu (em cima ou na linha).';
         }
     }
-    if (!$contaId && !$semConta) {
+    unset($p);
+    if ($credito) {
+        $contaId = null;
+    } elseif ($id && !$contaId && !$semConta) {
         $erros[] = 'Escolha a conta de onde saiu o dinheiro (ou "Não movimentar conta", para lançamento antigo).';
     }
     if (!$erros && $id) {
@@ -98,21 +110,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $clienteId = obterOuCriarPessoa($pdo, $clienteNome, input('cliente_documento'), 'cliente');
         $pagadorId = obterOuCriarPessoa($pdo, $pagadorNome, '', 'pagador');
         $marcarPagador = $pdo->prepare('UPDATE adiantamentos SET pagador_id = ? WHERE id = ?');
+        $nomesContas = array_column($pdo->query('SELECT id, nome FROM contas_bancarias')->fetchAll(), 'nome', 'id');
         foreach ($parcelas as $p) {
-            // Descrição da parcela, se tiver; senão a geral.
-            $novoId = registrarAdiantamento($pdo, $clienteId, $p['data'], $p['valor'], $contaId, $p['descricao'] ?: $descricao);
+            // Descrição da linha, se tiver; senão a geral.
+            $novoId = registrarAdiantamento($pdo, $clienteId, $p['data'], $p['valor'], $p['conta'], $p['descricao'] ?: $descricao, null, $credito);
             $marcarPagador->execute([$pagadorId, $novoId]);
         }
         $soma = array_sum(array_column($parcelas, 'valor'));
-        registrarAtividade('repasses', 'criacao', (count($parcelas) > 1 ? count($parcelas) . ' repasses' : 'Repasse') . ' a ' . formatarNomePessoa($clienteNome) . ': ' . implode(', ', array_map(fn ($p) => formatMoney($p['valor']) . ' em ' . formatDate($p['data']), $parcelas))
-            . ' · total ' . formatMoney($soma) . ($semConta ? ' · sem movimentar conta' : '') . ($pagadorNome ? ' · pagador ' . $pagadorNome : ''));
+        $rotulo = $credito ? (count($parcelas) > 1 ? count($parcelas) . ' créditos' : 'Crédito') : (count($parcelas) > 1 ? count($parcelas) . ' repasses' : 'Repasse');
+        registrarAtividade('repasses', 'criacao', $rotulo . ' a ' . formatarNomePessoa($clienteNome) . ': ' . implode(', ', array_map(fn ($p) => formatMoney($p['valor']) . ' em ' . formatDate($p['data']) . ($credito ? '' : ($p['conta'] ? ' de ' . ($nomesContas[$p['conta']] ?? '#' . $p['conta']) : ' sem movimentar conta')), $parcelas))
+            . ' · total ' . formatMoney($soma) . ($pagadorNome ? ' · pagador ' . $pagadorNome : ''));
         $pdo->commit();
-        flash('success', (count($parcelas) > 1 ? count($parcelas) . ' repasses registrados, total ' : 'Repasse de ') . formatMoney($soma) . '. Quando chegarem os títulos, marque-os na operação de desconto.');
-        redirect(isset($_POST['salvar_outro']) ? '/adiantamentos/form.php' : '/adiantamentos/listar.php');
+        flash('success', $credito
+            ? 'Crédito de ' . formatMoney($soma) . ' para ' . formatarNomePessoa($clienteNome) . '. Na próxima operação, marque-o junto com os repasses: ele soma no que o cliente recebe.'
+            : (count($parcelas) > 1 ? count($parcelas) . ' repasses registrados, total ' : 'Repasse de ') . formatMoney($soma) . '. Quando chegarem os títulos, marque-os na operação de desconto.');
+        redirect(isset($_POST['salvar_outro']) ? '/adiantamentos/form.php' . ($credito ? '?credito=1' : '') : '/adiantamentos/listar.php');
     }
 }
 
-$pageTitle = $id ? 'Editar repasse a ' . $clienteNome : 'Novo repasse a cliente';
+$pageTitle = $credito ? ($id ? 'Editar crédito de ' . $clienteNome : 'Crédito ao cliente') : ($id ? 'Editar repasse a ' . $clienteNome : 'Novo repasse a cliente');
 $pageBreadcrumb = 'Operações · Repasses a clientes';
 $activeMenu = 'adiantamentos';
 $pageAction = '<a href="/adiantamentos/listar.php" class="btn btn-outline-secondary">Cancelar</a>'
@@ -125,11 +141,18 @@ require __DIR__ . '/../../includes/layout_header.php';
     <div class="alert alert-danger"><ul class="mb-0"><?php foreach ($erros as $erro): ?><li><?= e($erro) ?></li><?php endforeach; ?></ul></div>
 <?php endif; ?>
 
-<form method="post" id="form-adiant" style="max-width: 900px;">
+<form method="post" id="form-adiant" style="max-width: 1000px;" data-so-descricao="<?= $soDescricao ? 1 : 0 ?>">
     <div class="secao">
-        <div class="secao-titulo"><i class="bi bi-cash-coin"></i> Repasse ao cliente</div>
+        <div class="secao-titulo"><i class="bi bi-cash-coin"></i> <?= $credito ? 'Crédito ao cliente' : 'Repasse ao cliente' ?></div>
+        <?php if (!$id): ?>
+        <div class="btn-group mb-3" role="group">
+            <input type="radio" class="btn-check" name="tipo" id="tipo-repasse" value="repasse" <?= $credito ? '' : 'checked' ?>><label class="btn btn-outline-secondary" for="tipo-repasse"><i class="bi bi-cash-coin"></i> Repasse (saiu dinheiro)</label>
+            <input type="radio" class="btn-check" name="tipo" id="tipo-credito" value="credito" <?= $credito ? 'checked' : '' ?>><label class="btn btn-outline-secondary" for="tipo-credito"><i class="bi bi-gift"></i> Crédito ao cliente</label>
+        </div>
+        <?php else: ?><input type="hidden" name="tipo" value="<?= $credito ? 'credito' : 'repasse' ?>"><?php endif; ?>
         <?php if ($soDescricao): ?><div class="alert alert-light border small">Este repasse já entrou numa operação de desconto: só a descrição e o pagador podem mudar. Para mudar valor ou data, exclua a operação antes.</div><?php endif; ?>
-        <p class="small text-muted">O valor sai da conta escolhida agora e fica em aberto no nome do cliente. Na operação de desconto, ele é corrigido pela taxa desde esta data.</p>
+        <p class="small text-muted so-repasse">O valor sai da conta escolhida agora e fica em aberto no nome do cliente. Na operação de desconto, ele é corrigido pela taxa desde esta data.</p>
+        <p class="small text-muted so-credito">Um valor <strong>a favor do cliente</strong>, sem sair dinheiro de conta (ex.: a taxa ficou maior que a combinada e, em vez de refazer a operação, você dá um crédito). Não corrige pela taxa: na próxima operação, marque-o junto com os repasses e ele soma no que o cliente recebe.</p>
         <div class="row g-3">
             <div class="col-md-6"><label class="form-label">Cliente *</label><input type="text" name="cliente_nome" id="cliente_nome" class="form-control" data-busca-pessoa="cliente" required autocomplete="off-busca" <?= $soDescricao ? 'disabled' : '' ?> value="<?= e($clienteNome) ?>" <?= $clienteNome ? '' : 'autofocus' ?>><div class="small mt-1" id="cliente-limite"></div></div>
             <div class="col-md-3"><label class="form-label">CPF/CNPJ <span class="text-muted small">(se novo)</span></label><input type="text" name="cliente_documento" class="form-control" inputmode="numeric" <?= $soDescricao ? 'disabled' : '' ?> value="<?= e($_POST['cliente_documento'] ?? '') ?>"></div>
@@ -141,21 +164,24 @@ require __DIR__ . '/../../includes/layout_header.php';
 <?php if ($id): ?>
             <div class="col-md-3"><label class="form-label">Valor (R$) *</label><input type="text" name="valor" class="form-control" data-moeda inputmode="decimal" required <?= $soDescricao ? 'disabled' : '' ?> value="<?= e($_POST['valor'] ?? '') ?>" <?= $clienteNome ? 'autofocus' : '' ?>></div>
 <?php endif; ?>
-            <div class="col-md-4"><label class="form-label">Saiu da conta *</label><select name="conta_id" id="conta_saida" class="form-select" required <?= $soDescricao ? 'disabled' : '' ?>><?= opcoesContaSaida($pdo, (string) ($_POST['conta_id'] ?? '')) ?></select>
+            <div class="col-md-4 so-repasse"><label class="form-label"><?= $id ? 'Saiu da conta *' : 'Saiu da conta' ?></label><select name="conta_id" id="conta_saida" class="form-select" <?= $id ? 'required' : '' ?> <?= $soDescricao ? 'disabled' : '' ?>><?= opcoesContaSaida($pdo, (string) ($_POST['conta_id'] ?? '')) ?></select>
                 <div class="form-text" id="conta-saida-ajuda"></div></div>
             <div class="col-md-5"><label class="form-label">Descrição</label><input type="text" name="descricao" class="form-control" maxlength="200" placeholder="Ex.: Pix para pagar fornecedor" value="<?= e($_POST['descricao'] ?? '') ?>"></div>
         </div>
         <?php if (!$id): ?>
-        <?php // Várias parcelas (2/3 boletos com datas e valores diferentes): cada linha vira um repasse (assets/js/parcelas.js). ?>
-        <div class="secao-titulo mt-4"><i class="bi bi-list-ol"></i> Parcelas</div>
+        <?php // Saiu picado de várias contas (ou em datas diferentes): cada linha vira um repasse (assets/js/parcelas.js).
+        $opcoesLinha = fn (string $sel) => str_replace('<option value="">Escolha...</option>', '<option value="">A de cima</option>', opcoesContaSaida($pdo, $sel)); ?>
+        <div class="secao-titulo mt-4"><i class="bi bi-list-ol"></i> <span class="so-repasse">De onde saiu</span><span class="so-credito">Valor</span></div>
+        <p class="small text-muted so-repasse mb-2">Saiu de mais de uma conta? Uma linha para cada conta (em branco = a conta de cima).</p>
         <div class="card">
-            <table class="table table-sm mb-0 align-middle tabela-parcelas">
-                <thead><tr><th style="width: 40px;">#</th><th style="width: 180px;">Data</th><th style="width: 180px;">Valor (R$)</th><th>Descrição da parcela <span class="text-muted small">(opcional — senão usa a de cima)</span></th><th style="width: 50px;"></th></tr></thead>
+            <table class="table table-sm mb-0 align-middle tabela-parcelas" data-mesma-data>
+                <thead><tr><th style="width: 40px;">#</th><th style="width: 170px;">Data</th><th class="so-repasse" style="width: 210px;">Conta</th><th style="width: 160px;">Valor (R$)</th><th>Descrição <span class="text-muted small">(opcional — senão usa a de cima)</span></th><th style="width: 50px;"></th></tr></thead>
                 <tbody>
-                <?php foreach ($parcelas ?: [['data' => date('Y-m-d'), 'valor' => 0, 'descricao' => '']] as $i => $p): ?>
+                <?php foreach ($parcelas ?: [['data' => date('Y-m-d'), 'valor' => 0, 'descricao' => '', 'conta_id' => '']] as $i => $p): ?>
                     <tr>
                         <td class="text-muted small numero-parcela"></td>
                         <td><input type="date" name="parcelas[<?= $i ?>][data]" class="form-control form-control-sm" data-campo="data" value="<?= e($p['data']) ?>"></td>
+                        <td class="so-repasse"><select name="parcelas[<?= $i ?>][conta_id]" class="form-select form-select-sm" data-campo="conta_id"><?= $opcoesLinha($p['conta_id']) ?></select></td>
                         <td><input type="text" name="parcelas[<?= $i ?>][valor]" class="form-control form-control-sm text-end" data-campo="valor" data-parcela-valor data-moeda inputmode="decimal" value="<?= $p['valor'] > 0 ? formatDecimal($p['valor']) : '' ?>"></td>
                         <td><input type="text" name="parcelas[<?= $i ?>][descricao]" class="form-control form-control-sm" data-campo="descricao" maxlength="200" value="<?= e($p['descricao']) ?>"></td>
                         <td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger remover-parcela" title="Tirar"><i class="bi bi-x-lg"></i></button></td>
@@ -163,14 +189,16 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <?php endforeach; ?>
                 </tbody>
                 <tfoot><tr>
-                    <td colspan="2"><button type="button" class="btn btn-sm btn-outline-secondary" data-add-parcela><i class="bi bi-plus-lg"></i> Adicionar parcela</button></td>
+                    <td colspan="2"><button type="button" class="btn btn-sm btn-outline-secondary" data-add-parcela><i class="bi bi-plus-lg"></i> Adicionar linha</button></td>
+                    <td class="so-repasse"></td>
                     <td class="text-end fw-semibold text-num" data-total-parcelas>R$ 0,00</td>
-                    <td class="small text-muted"><span data-qtd-parcelas>1</span> parcela(s) · Enter no valor cria a próxima</td><td></td>
+                    <td class="small text-muted"><span data-qtd-parcelas>1</span> linha(s) · Enter no valor cria a próxima</td><td></td>
                 </tr></tfoot>
                 <template>
                     <tr>
                         <td class="text-muted small numero-parcela"></td>
                         <td><input type="date" name="parcelas[__i][data]" class="form-control form-control-sm" data-campo="data"></td>
+                        <td class="so-repasse"><select name="parcelas[__i][conta_id]" class="form-select form-select-sm" data-campo="conta_id"><?= $opcoesLinha('') ?></select></td>
                         <td><input type="text" name="parcelas[__i][valor]" class="form-control form-control-sm text-end" data-campo="valor" data-parcela-valor data-moeda inputmode="decimal"></td>
                         <td><input type="text" name="parcelas[__i][descricao]" class="form-control form-control-sm" data-campo="descricao" maxlength="200"></td>
                         <td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger remover-parcela" title="Tirar"><i class="bi bi-x-lg"></i></button></td>
@@ -182,6 +210,21 @@ require __DIR__ . '/../../includes/layout_header.php';
     </div>
 </form>
 <?= buscaPessoas($pdo) ?>
+<script>
+// Repasse x crédito: o crédito não tem conta (não sai dinheiro).
+(function () {
+    const tipo = () => (document.querySelector('[name="tipo"]:checked') || document.querySelector('[name="tipo"]')).value;
+    function mostrar() {
+        const credito = tipo() === 'credito';
+        document.querySelectorAll('.so-repasse').forEach((el) => (el.style.display = credito ? 'none' : ''));
+        document.querySelectorAll('.so-credito').forEach((el) => (el.style.display = credito ? '' : 'none'));
+        document.querySelectorAll('.so-repasse select').forEach((c) => (c.disabled = credito || c.closest('form').dataset.soDescricao === '1'));
+    }
+    document.addEventListener('change', (ev) => { if (ev.target.name === 'tipo') mostrar(); });
+    document.addEventListener('parcelas-mudou', mostrar);
+    mostrar();
+})();
+</script>
 <script>
 // Lançamento antigo: sem conta não mexe em saldo; com conta e data antes do
 // saldo inicial dela, avisa que o saldo de hoje vai mudar.
@@ -221,7 +264,8 @@ require __DIR__ . '/../../includes/layout_header.php';
             caixa.innerHTML = cliente ? 'Sem limite de crédito no cadastro · em uso ' + Moeda.reais(cliente.credito_em_uso) : '';
             return;
         }
-        const depois = cliente.credito_em_uso + totalValor();
+        // Crédito ao cliente diminui o que ele deve.
+        const depois = cliente.credito_em_uso + (document.getElementById('tipo-credito')?.checked || document.querySelector('[name="tipo"][value="credito"][type="hidden"]') ? -1 : 1) * totalValor();
         const sobra = cliente.limite_credito - depois;
         caixa.innerHTML = 'Limite ' + Moeda.reais(cliente.limite_credito) + ' · em uso ' + Moeda.reais(cliente.credito_em_uso)
             + (sobra < 0 ? ' · <span class="valor-negativo fw-semibold">com este valor passa do limite em ' + Moeda.reais(-sobra) + '</span>'
@@ -236,6 +280,7 @@ require __DIR__ . '/../../includes/layout_header.php';
     campo.addEventListener('change', consultar);
     document.addEventListener('input', (ev) => { if (ev.target.matches('[name="valor"], [data-parcela-valor]')) mostrar(); });
     document.addEventListener('parcelas-mudou', mostrar);
+    document.addEventListener('change', (ev) => { if (ev.target.name === 'tipo') mostrar(); });
     if (campo.value.trim()) consultar();
 })();
 </script>

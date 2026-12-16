@@ -35,6 +35,7 @@
 <script src="<?= e(assetUrl('/assets/js/selecao.js')) ?>"></script>
 <script src="<?= e(assetUrl('/assets/js/parcelas.js')) ?>"></script>
 <script src="<?= e(assetUrl('/assets/js/ocultar-valores.js')) ?>"></script>
+<script src="<?= e(assetUrl('/assets/js/boletos-pdf.js')) ?>"></script>
 <script>
 (function () {
     // Conta pelo relógio, não por ticks: com o note suspenso (tampa fechada)

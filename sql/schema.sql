@@ -82,6 +82,7 @@ CREATE TABLE adiantamentos (
     data DATE NOT NULL,
     valor DECIMAL(14,2) NOT NULL,
     valor_utilizado DECIMAL(14,2) NOT NULL DEFAULT 0,
+    credito TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = crédito ao cliente (a favor dele, sem correção)',
     conta_id INT NULL,
     descricao VARCHAR(200) NULL,
     operacao_origem_id INT NULL COMMENT 'saldo devedor que sobrou desta operação',
@@ -125,6 +126,7 @@ CREATE TABLE operacao_adiantamentos (
     adiantamento_id INT NOT NULL,
     valor_usado DECIMAL(14,2) NOT NULL,
     valor_perdoado DECIMAL(14,2) NOT NULL DEFAULT 0, -- resto do repasse dado como quitado nesta operação
+    abatimento TINYINT(1) NOT NULL DEFAULT 0, -- 1 = diferença ao cliente abatida neste repasse (em vez de paga)
     dias INT NOT NULL,
     juros DECIMAL(14,2) NOT NULL,
     FOREIGN KEY (operacao_id) REFERENCES operacoes(id) ON DELETE CASCADE,
@@ -610,3 +612,14 @@ UPDATE contas_bancarias SET conferencia_horario = '07:00:00' WHERE integracao = 
 -- sozinho. De 0 a 60 (60 era o que o sistema já mandava).
 ALTER TABLE contas_bancarias
     ADD COLUMN inter_dias_expiracao TINYINT UNSIGNED NOT NULL DEFAULT 60 COMMENT 'dias após o vencimento para o Inter baixar o boleto (0 a 60)' AFTER inter_boleto_automatico;
+
+-- Operação salva sem concluir (orçamento / rascunho): guarda o que foi digitado.
+CREATE TABLE operacoes_rascunhos (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    cliente_nome VARCHAR(150) NULL,
+    total DECIMAL(14,2) NOT NULL DEFAULT 0,
+    dados JSON NOT NULL,
+    usuario_id INT NULL,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    atualizado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -125,7 +125,11 @@ function descricaoPagamentoClienteAuditoria(PDO $pdo, int $id): string
     if (count($contas = $stmt->fetchAll()) > 1) {
         $extra .= ' · saiu de ' . implode(' + ', array_map(fn ($c) => $c['nome'] . ' ' . formatMoney($c['valor']), $contas));
     }
-    return match ($p['situacao']) {
+    // Parte (ou toda) a diferença abatida do que o cliente devia em repasses.
+    $stmt = $pdo->prepare('SELECT COALESCE(SUM(valor_usado + juros), 0) FROM operacao_adiantamentos WHERE operacao_id = ? AND abatimento = 1');
+    $stmt->execute([$id]);
+    $abatido = (float) $stmt->fetchColumn();
+    return ($abatido > 0 ? ' · ' . formatMoney($abatido) . ' da diferença abatido dos repasses em aberto do cliente' : '') . match ($p['situacao']) {
         'pago' => ' · diferença ' . formatMoney($o['saldo']) . ' paga ao cliente em ' . formatDate($p['data']) . $extra,
         'agendado', 'parcial' => ' · ' . formatMoney($p['falta']) . ' ao cliente agendado para ' . formatDate($p['data']) . ' (conta a pagar #' . $p['conta_pagar']['id'] . ')' . $extra,
         'nao_lancado' => ' · diferença ' . formatMoney($o['saldo']) . ' ao cliente não lançada',

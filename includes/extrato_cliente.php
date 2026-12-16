@@ -28,6 +28,11 @@ function lancamentosExtratoCliente(PDO $pdo, int $clienteId, string $ate): array
         if ($a['titulo_origem_id'] && $a['titulo_operacao'] && $a['titulo_juros'] === null) {
             continue; // residual devolvido para ele: já estava no saldo
         }
+        if ($a['credito']) { // crédito dado a ele (ex.: taxa que ficou maior que a combinada)
+            $l[] = ['data' => $a['data'], 'ordem' => 1, 'debito' => 0.0, 'credito' => (float) $a['valor'],
+                'historico' => 'Crédito a você' . ($a['descricao'] ? ' · ' . $a['descricao'] : '')];
+            continue;
+        }
         // No mesmo dia: repasse antes da operação; título devolvido depois dela.
         $l[] = ['data' => $a['data'], 'ordem' => $a['titulo_origem_id'] ? 6 : 1, 'debito' => (float) $a['valor'], 'credito' => 0.0,
             'historico' => $a['titulo_origem_id'] ? 'Título devolvido para você · ' . ($a['descricao'] ?: '') : 'Valor passado a você' . ($a['pagador_nome'] ? ' · pagador ' . $a['pagador_nome'] : '') . ($a['descricao'] ? ' · ' . $a['descricao'] : '') . ($a['conta_nome'] ? ' (' . $a['conta_nome'] . ')' : '')];

@@ -15,7 +15,7 @@ if ($busca !== '') {
 
 $stmt = $pdo->prepare(
     "SELECT p.*,
-        (SELECT COALESCE(SUM(a.valor - a.valor_utilizado), 0) FROM adiantamentos a WHERE a.cliente_id = p.id)
+        (SELECT COALESCE(SUM(IF(a.credito = 1, -1, 1) * (a.valor - a.valor_utilizado)), 0) FROM adiantamentos a WHERE a.cliente_id = p.id)
           + (SELECT COALESCE(SUM(r.valor), 0) FROM contas_receber r WHERE r.cliente_id = p.id AND r.status IN ('pendente', 'devolvido')) AS em_uso,
         (SELECT COUNT(*) FROM contas_receber r WHERE r.emitente_id = p.id AND r.status <> 'cancelado') AS titulos,
         (SELECT COUNT(*) FROM contas_receber r WHERE r.emitente_id = p.id OR r.cliente_id = p.id)

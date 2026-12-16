@@ -37,6 +37,30 @@ if (!empty($_GET['cliente'])) {
     }
 }
 
+// Orçamento salvo (operação ainda não gravada): volta a tela como estava.
+$rascunhoId = (int) ($_POST['rascunho_id'] ?? $_GET['rascunho'] ?? 0) ?: null;
+if ($rascunhoId && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+    $stmt = $pdo->prepare('SELECT * FROM operacoes_rascunhos WHERE id = ?');
+    $stmt->execute([$rascunhoId]);
+    if ($r = $stmt->fetch()) {
+        $estado = array_merge($estado, json_decode($r['dados'], true) ?: []);
+    } else {
+        flash('warning', 'Orçamento não encontrado (talvez já virou operação).');
+        $rascunhoId = null;
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'excluir_rascunho') {
+    $stmt = $pdo->prepare('SELECT cliente_nome, total FROM operacoes_rascunhos WHERE id = ?');
+    $stmt->execute([$rascunhoId]);
+    if ($r = $stmt->fetch()) {
+        $pdo->prepare('DELETE FROM operacoes_rascunhos WHERE id = ?')->execute([$rascunhoId]);
+        registrarAtividade('operacoes', 'exclusao', 'Orçamento #' . $rascunhoId . ' excluído: ' . ($r['cliente_nome'] ?: 'sem cliente') . ' · ' . formatMoney($r['total']));
+        flash('success', 'Orçamento excluído.');
+    }
+    redirect('/operacoes/listar.php');
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $titulos = [];
     foreach ((array) ($_POST['titulos'] ?? []) as $t) {
@@ -73,7 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'dias_compensacao' => input('dias_compensacao', '0'),
         'conta_padrao_id' => input('conta_padrao_id'),
         'observacao' => input('observacao'),
-        'pagamento_cliente' => input('pagamento_cliente') === 'agendado' ? 'agendado' : 'pago',
+        'pagamento_cliente' => in_array(input('pagamento_cliente'), ['agendado', 'abater'], true) ? input('pagamento_cliente') : 'pago',
         'data_pagamento_cliente' => dataInput('data_pagamento_cliente') ?? '',
         'valor_pago_cliente' => input('valor_pago_cliente'),
         'resto_cliente' => input('resto_cliente') === 'agendar' ? 'agendar' : 'desconto',
@@ -84,6 +108,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'titulos' => $titulos,
         'adiantamentos' => $adiantamentos,
     ];
+
+    // Salvar como orçamento: guarda o que foi digitado, sem gravar nada da operação.
+    if (isset($_POST['salvar_rascunho'])) {
+        $total = round(array_sum(array_column($titulos, 'valor')), 2);
+        $dados = json_encode($estado, JSON_UNESCAPED_UNICODE);
+        $existe = $pdo->prepare('SELECT COUNT(*) FROM operacoes_rascunhos WHERE id = ?');
+        $existe->execute([$rascunhoId]);
+        if ($rascunhoId && $existe->fetchColumn()) {
+            $pdo->prepare('UPDATE operacoes_rascunhos SET cliente_nome = ?, total = ?, dados = ?, usuario_id = ? WHERE id = ?')
+                ->execute([$estado['cliente_nome'] ?: null, $total, $dados, usuarioAtualId(), $rascunhoId]);
+        } else {
+            $pdo->prepare('INSERT INTO operacoes_rascunhos (cliente_nome, total, dados, usuario_id) VALUES (?, ?, ?, ?)')
+                ->execute([$estado['cliente_nome'] ?: null, $total, $dados, usuarioAtualId()]);
+            $rascunhoId = (int) $pdo->lastInsertId();
+        }
+        flash('success', 'Orçamento salvo (' . ($estado['cliente_nome'] ?: 'sem cliente') . ' · ' . formatMoney($total) . '). Nada foi lançado: quando fechar, é só clicar em "Gravar operação". Ele fica em Operações › Orçamentos salvos.');
+        redirect('/operacoes/form.php?rascunho=' . $rascunhoId);
+    }
 
     try {
         if ($estado['cliente_nome'] === '') {
@@ -117,7 +159,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'residual_vencimento' => $estado['residual_vencimento'],
         ]);
         registrarAtividade('operacoes', 'criacao', 'Gravada a ' . resumoOperacaoAuditoria($pdo, $operacaoId) . descricaoPagamentoClienteAuditoria($pdo, $operacaoId));
+        if ($rascunhoId) { // o orçamento virou operação
+            $pdo->prepare('DELETE FROM operacoes_rascunhos WHERE id = ?')->execute([$rascunhoId]);
+        }
         flash('success', 'Operação #' . $operacaoId . ' gravada. Os títulos já estão em Contas a receber.');
+        if ($estado['pagamento_cliente'] === 'abater' && ($falta = pagamentoClienteOperacao($pdo, $pdo->query('SELECT * FROM operacoes WHERE id = ' . (int) $operacaoId)->fetch())['falta']) > 0) {
+            flash('warning', 'Os repasses em aberto não cobriram toda a diferença: ainda falta lançar ' . formatMoney($falta) . ' ao cliente (aqui na operação).');
+        }
         // Boletos no Inter: só dos títulos que caem numa conta do Inter pronta e cujo tipo registra boleto.
         // A operação já está gravada: se o banco recusar algum, ele fica para registrar depois.
         if ($estado['registrar_boletos'] && usuarioTemPermissao('emitir_boleto') && ($contasProntas = array_column(contasInter($pdo), 'id'))) {
@@ -146,7 +194,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $contasJs = array_map(fn ($c) => ['id' => (int) $c['id'], 'nome' => $c['nome']], $pdo->query('SELECT id, nome FROM contas_bancarias WHERE ativo = 1 ORDER BY nome')->fetchAll());
 
-$pageTitle = 'Nova operação de desconto';
+$pageTitle = $rascunhoId ? 'Orçamento #' . $rascunhoId . ($estado['cliente_nome'] ? ' · ' . $estado['cliente_nome'] : '') : 'Nova operação de desconto';
+if ($rascunhoId) {
+    $pageAction = '<form method="post" class="d-inline" onsubmit="return confirm(\'Excluir este orçamento? Nada da operação foi lançado.\');"><input type="hidden" name="acao" value="excluir_rascunho"><input type="hidden" name="rascunho_id" value="' . $rascunhoId . '"><button class="btn btn-outline-danger"><i class="bi bi-trash"></i> Excluir orçamento</button></form>';
+}
 $pageBreadcrumb = 'Operações';
 $activeMenu = 'operacao-nova';
 require __DIR__ . '/../../includes/layout_header.php';
@@ -160,6 +211,8 @@ require __DIR__ . '/../../includes/layout_header.php';
 <?php endif; ?>
 
 <form method="post" id="form-operacao" autocomplete="off">
+<?php if ($rascunhoId): ?><input type="hidden" name="rascunho_id" value="<?= (int) $rascunhoId ?>">
+<div class="alert alert-info py-2 small"><i class="bi bi-floppy"></i> Orçamento salvo — ainda <strong>não é operação</strong>: nada foi lançado. Os repasses e o pagamento são conferidos de novo ao gravar.</div><?php endif; ?>
 <div class="row g-4">
     <div class="col-xl-8">
         <div class="etapa">
@@ -312,6 +365,12 @@ require __DIR__ . '/../../includes/layout_header.php';
                         <input type="radio" class="form-check-input" name="pagamento_cliente" id="pagamento-agendado" value="agendado" <?= $estado['pagamento_cliente'] === 'agendado' ? 'checked' : '' ?>>
                         <label class="form-check-label small" for="pagamento-agendado">Agendar para pagar depois (vira conta a pagar)</label>
                     </div>
+                    <div class="form-check" id="opcao-abater" style="display: none;">
+                        <input type="radio" class="form-check-input" name="pagamento_cliente" id="pagamento-abater" value="abater" <?= $estado['pagamento_cliente'] === 'abater' ? 'checked' : '' ?>>
+                        <label class="form-check-label small" for="pagamento-abater">Abater do que ele me deve (repasses em aberto não marcados)</label>
+                    </div>
+                    <div id="bloco-abater" class="mt-2 p-2 rounded bg-body-tertiary small" style="display: none;"></div>
+                    <div id="bloco-pagar-campos">
                     <label class="form-label small mt-2 mb-0" for="data_pagamento_cliente" id="rotulo-data-pagamento">Pago em</label>
                     <input type="date" name="data_pagamento_cliente" id="data_pagamento_cliente" class="form-control form-control-sm" value="<?= e($estado['data_pagamento_cliente']) ?>">
                     <select name="conta_pagamento_id" id="conta_pagamento_id" class="form-select form-select-sm mt-2"><?= opcoesContas($pdo, idOuNull($estado['conta_pagamento_id']), 'Sai de qual conta?') ?></select>
@@ -338,6 +397,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                             </div>
                             <input type="date" name="vencimento_resto_cliente" id="vencimento_resto_cliente" class="form-control form-control-sm mt-1" value="<?= e($estado['vencimento_resto_cliente']) ?>">
                         </div>
+                    </div>
                     </div>
                 </div>
 
@@ -366,7 +426,8 @@ require __DIR__ . '/../../includes/layout_header.php';
                 </label>
                 <?php endif; ?>
                 <button type="submit" class="btn btn-brand btn-lg w-100 mt-3"><i class="bi bi-check-lg"></i> Gravar operação</button>
-                <div class="form-text text-center">Até gravar, a tela funciona como simulador.</div>
+                <button type="submit" name="salvar_rascunho" value="1" formnovalidate class="btn btn-outline-secondary w-100 mt-2"><i class="bi bi-floppy"></i> <?= $rascunhoId ? 'Atualizar orçamento' : 'Salvar como orçamento' ?></button>
+                <div class="form-text text-center">Até gravar, a tela funciona como simulador. O orçamento guarda o que foi digitado sem lançar nada.</div>
             </div>
         </div>
     </div>

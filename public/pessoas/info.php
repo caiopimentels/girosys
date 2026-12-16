@@ -48,5 +48,6 @@ responderJson([
         'conta' => $a['conta_nome'] ?? '',
         'valor' => (float) $a['valor'],
         'em_aberto' => round((float) $a['em_aberto'], 2),
+        'credito' => (int) $a['credito'],
     ], adiantamentosEmAberto($pdo, (int) $pessoa['id'])),
 ]);

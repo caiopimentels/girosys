@@ -143,7 +143,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($acao === 'devolver_cliente' && in_array($t['status'], ['pendente', 'devolvido'], true)) {
             transferirParaCliente($pdo, $t, dataInput('data') ?? date('Y-m-d'), decimalInput('valor'));
             registrarAtividade('contas_receber', 'devolucao', 'Devolvido para o cliente (vira repasse de ' . formatMoney(decimalInput('valor')) . '): ' . $rotuloTitulo);
-            flash('success', 'Devolvido para ' . $t['cliente_nome'] . ': saiu do contas a receber e virou um repasse em aberto dele.');
+            $pdo->commit();
+
+            // Quem cobra agora é o cliente: o boleto no banco tem que sair, senão o pagador ainda paga a mim.
+            $nota = '';
+            $boletoVivo = $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO', 'RECEBIDO'], true);
+            if ($boletoVivo && isset($_POST['cancelar_boleto']) && usuarioTemPermissao('emitir_boleto')) {
+                try {
+                    cancelarBoletoInter($pdo, $t, 'Devolvido ao cliente');
+                    registrarAtividade('boletos', 'cancelamento_boleto', 'Boleto baixado no banco (título devolvido ao cliente): ' . $rotuloTitulo);
+                    $nota = ' Boleto baixado no Inter.';
+                } catch (Throwable $e) {
+                    $nota = ' Não consegui baixar o boleto no Inter (' . $e->getMessage() . '): baixe lá para o pagador não pagar a você.';
+                }
+            } elseif ($boletoVivo) {
+                $nota = ' O boleto continua valendo no Inter: baixe lá se o pagador não deve mais pagar a você.';
+            } elseif (!$t['boleto_codigo'] && $t['boleto_nosso_numero']) {
+                $nota = ' O boleto (nosso nº ' . $t['boleto_nosso_numero'] . ') foi emitido fora do sistema: baixe no banco.';
+            }
+            flash($nota && !str_contains($nota, 'baixado no Inter') ? 'warning' : 'success', 'Devolvido para ' . $t['cliente_nome'] . ': saiu do contas a receber e virou um repasse em aberto dele.' . $nota);
+            redirecionarAposAcao('/receber/baixar.php?id=' . $id);
         } elseif ($acao === 'desfazer_cliente' && $t['status'] === 'transferido') {
             desfazerTransferencia($pdo, $t);
             registrarAtividade('contas_receber', 'estorno', 'Desfeita a devolução para o cliente: ' . $rotuloTitulo);
@@ -333,7 +352,8 @@ function modoEdicaoTitulo(editar) {
     <div class="small mb-3">
         <?php if ($t['renegociado_em_id']): ?><div class="fw-semibold mt-1">Renegociado — substituído pelos títulos da <a href="/receber/renegociar.php?id=<?= (int) $t['renegociado_em_id'] ?>">renegociação #<?= (int) $t['renegociado_em_id'] ?></a></div><?php endif; ?>
         <?php if ($t['renegociacao_id']): ?><div class="mt-1">Veio da <a href="/receber/renegociar.php?id=<?= (int) $t['renegociacao_id'] ?>">renegociação #<?= (int) $t['renegociacao_id'] ?></a></div><?php endif; ?>
-        <?php if ($t['status'] === 'transferido'): ?><div class="fw-semibold mt-1">Devolvido para o cliente em <?= formatDate($t['data_recebimento']) ?> · virou repasse de <?= formatMoney($t['valor_recebido']) ?> em aberto de <?= e($t['cliente_nome']) ?></div><?php endif; ?>
+        <?php if ($t['status'] === 'transferido'): ?><div class="fw-semibold mt-1">Devolvido para o cliente em <?= formatDate($t['data_recebimento']) ?> · virou repasse de <?= formatMoney($t['valor_recebido']) ?> em aberto de <?= e($t['cliente_nome']) ?></div>
+            <?php if ($t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO', 'RECEBIDO'], true)): ?><div class="text-warning-emphasis small mt-1"><i class="bi bi-exclamation-triangle"></i> O boleto ainda vale no Inter: use "Cancelar boleto" abaixo para o pagador não pagar a você.</div><?php endif; ?><?php endif; ?>
         <?php if ($t['restante_de_id']): ?><div class="mt-1"><i class="bi bi-link-45deg"></i> Restante do <a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['restante_de_id'] ?>')">título #<?= (int) $t['restante_de_id'] ?></a></div><?php endif; ?>
         <?php foreach ($restantes as $rest): ?><div class="mt-1"><i class="bi bi-link-45deg"></i> Restante de <?= formatMoney($rest['valor']) ?> no <a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $rest['id'] ?>')">título #<?= (int) $rest['id'] ?></a> · <?= e(statusTelaReceber($rest) === 'recebido' ? 'recebido' : 'em aberto') ?></div><?php endforeach; ?>
     </div>
@@ -626,10 +646,17 @@ function modoEdicaoTitulo(editar) {
                     <div class="col-md-4"><label class="form-label small">Valor que fica com ele (R$)</label><input type="text" name="valor" class="form-control" data-moeda inputmode="decimal" value="<?= formatDecimal($atualizacao['total']) ?>"></div>
                     <div class="col-md-5"><button class="btn btn-outline-secondary w-100"><i class="bi bi-arrow-return-left"></i> Devolver para o cliente</button></div>
                 </div>
+                <?php if ($t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO', 'RECEBIDO'], true) && usuarioTemPermissao('emitir_boleto')): ?>
+                <label class="form-check small mt-2"><input type="checkbox" class="form-check-input" name="cancelar_boleto" checked> Baixar (cancelar) o boleto no Inter — o pagador não paga mais a você</label>
+                <?php elseif (!$t['boleto_codigo'] && $t['boleto_nosso_numero']): ?>
+                <div class="small text-warning-emphasis mt-2"><i class="bi bi-exclamation-triangle"></i> Boleto emitido fora do sistema (nosso nº <?= e($t['boleto_nosso_numero']) ?>): lembre de baixar no banco.</div>
+                <?php endif; ?>
             </form>
             <?php endif; ?>
         </div></div>
     </div>
+    <?php elseif (baixaConfirmadaPeloBanco($t)): ?>
+        <div class="small text-muted"><i class="bi bi-lock"></i> Pago por boleto/Pix e confirmado pelo banco: a baixa não pode ser estornada.</div>
     <?php elseif ($t['status'] === 'recebido'): ?>
         <form method="post" onsubmit="return confirm('Estornar o recebimento? O valor sai do extrato da conta.');">
             <input type="hidden" name="acao" value="estornar">

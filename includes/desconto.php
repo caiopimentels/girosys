@@ -34,10 +34,12 @@ function calcularOperacao(string $dataBase, float $taxa, int $diasCompensacao, a
     unset($t);
 
     foreach ($adiantamentos as &$a) {
-        $a['dias'] = max(0, diasEntre($a['data'], $dataBase));
+        // Crédito ao cliente: a favor dele, sem correção — entra com sinal trocado.
+        $sinal = !empty($a['credito']) ? -1 : 1;
+        $a['dias'] = $sinal > 0 ? max(0, diasEntre($a['data'], $dataBase)) : 0;
         $a['juros'] = jurosSimples($a['valor_usado'], $taxa, $a['dias']);
-        $a['atualizado'] = round($a['valor_usado'] + $a['juros'], 2);
-        $tot['valor_emprestado'] += $a['valor_usado'];
+        $a['atualizado'] = round($sinal * ($a['valor_usado'] + $a['juros']), 2);
+        $tot['valor_emprestado'] += $sinal * $a['valor_usado'];
         $tot['juros_emprestimo'] += $a['juros'];
         $tot['emprestado_atualizado'] += $a['atualizado'];
     }
@@ -62,10 +64,10 @@ function adiantamentosEmAberto(PDO $pdo, int $clienteId): array
     return $stmt->fetchAll();
 }
 
-/** Total adiantado ainda em aberto (de um cliente ou de todos). */
+/** Total adiantado ainda em aberto (de um cliente ou de todos), já descontados os créditos a favor dele. */
 function totalAdiantadoEmAberto(PDO $pdo, ?int $clienteId = null): float
 {
-    $stmt = $pdo->prepare('SELECT COALESCE(SUM(valor - valor_utilizado), 0) FROM adiantamentos' . ($clienteId ? ' WHERE cliente_id = ?' : ''));
+    $stmt = $pdo->prepare('SELECT COALESCE(SUM(IF(credito = 1, -1, 1) * (valor - valor_utilizado)), 0) FROM adiantamentos' . ($clienteId ? ' WHERE cliente_id = ?' : ''));
     $stmt->execute($clienteId ? [$clienteId] : []);
     return (float) $stmt->fetchColumn();
 }
@@ -81,11 +83,15 @@ function creditoEmUso(PDO $pdo, int $clienteId): float
     return round((float) $stmt->fetchColumn() + totalAdiantadoEmAberto($pdo, $clienteId), 2);
 }
 
-function registrarAdiantamento(PDO $pdo, int $clienteId, string $data, float $valor, ?int $contaId, string $descricao = '', ?int $operacaoOrigemId = null): int
+/** $credito: crédito ao cliente (a favor dele) — não sai de conta nem corrige pela taxa. */
+function registrarAdiantamento(PDO $pdo, int $clienteId, string $data, float $valor, ?int $contaId, string $descricao = '', ?int $operacaoOrigemId = null, bool $credito = false): int
 {
+    if ($credito) {
+        $contaId = null;
+    }
     $pdo->prepare(
-        'INSERT INTO adiantamentos (cliente_id, data, valor, conta_id, descricao, operacao_origem_id) VALUES (?, ?, ?, ?, ?, ?)'
-    )->execute([$clienteId, $data, round($valor, 2), $contaId, $descricao ?: null, $operacaoOrigemId]);
+        'INSERT INTO adiantamentos (cliente_id, data, valor, credito, conta_id, descricao, operacao_origem_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )->execute([$clienteId, $data, round($valor, 2), $credito ? 1 : 0, $contaId, $descricao ?: null, $operacaoOrigemId]);
     $id = (int) $pdo->lastInsertId();
 
     if ($contaId) {
@@ -101,7 +107,7 @@ function registrarAdiantamento(PDO $pdo, int $clienteId, string $data, float $va
  *   cliente_id, data_base, taxa, dias_compensacao, observacao,
  *   titulos[]: tipo, emitente_nome, emitente_documento, banco_titulo, numero_titulo, valor, vencimento, conta_destino_id, observacao
  *   adiantamentos[]: id, valor_usado, quitar_resto (o que sobrar do repasse é dado como quitado)
- *   pagamento_cliente ('pago' | 'agendado'), data_pagamento_cliente, conta_pagamento_id,
+ *   pagamento_cliente ('pago' | 'agendado' | 'abater'), data_pagamento_cliente, conta_pagamento_id,
  *   valor_pago_cliente, resto_cliente ('desconto' | 'agendar'), vencimento_resto_cliente (pago a menor)
  *   (diferença a favor do cliente: paga agora ou agendada como conta a pagar)
  *   residual_modo ('receber' | 'adiantamento'), residual_vencimento — quando os
@@ -165,15 +171,16 @@ function salvarOperacao(PDO $pdo, array $dados): int
             }
             // Resto perdoado: o repasse fica quitado mesmo usando menos que o aberto.
             $perdoado = !empty($a['quitar_resto']) ? max(0.0, round((float) $abertos[$id]['em_aberto'] - $usado, 2)) : 0.0;
-            $adiantamentos[] = ['id' => $id, 'data' => $abertos[$id]['data'], 'valor_usado' => $usado, 'valor_perdoado' => $perdoado];
+            $adiantamentos[] = ['id' => $id, 'data' => $abertos[$id]['data'], 'valor_usado' => $usado, 'valor_perdoado' => $perdoado, 'credito' => (int) $abertos[$id]['credito']];
         }
 
         $calc = calcularOperacao($dataBase, $taxa, $diasComp, $titulos, $adiantamentos);
         $tot = $calc['totais'];
 
-        // Diferença a favor do cliente: paga agora (sai da conta) ou agendada (conta a pagar).
+        // Diferença a favor do cliente: paga agora (sai da conta), agendada
+        // (conta a pagar) ou abatida do que ele ainda me deve (repasses em aberto).
         $modoPagamento = $tot['saldo'] > 0 ? ($dados['pagamento_cliente'] ?? (!empty($dados['pagar_diferenca']) ? 'pago' : '')) : '';
-        $contaPagamento = $modoPagamento ? idOuNull($dados['conta_pagamento_id'] ?? null) : null;
+        $contaPagamento = $modoPagamento && $modoPagamento !== 'abater' ? idOuNull($dados['conta_pagamento_id'] ?? null) : null;
         $pagarDiferenca = $modoPagamento === 'pago';
         if ($pagarDiferenca && !$contaPagamento) {
             throw new InvalidArgumentException('Escolha a conta de onde sai o valor pago ao cliente.');
@@ -227,7 +234,9 @@ function salvarOperacao(PDO $pdo, array $dados): int
         $stmt->execute([$clienteId]);
         $nomeCliente = (string) $stmt->fetchColumn();
 
-        if ($modoPagamento) {
+        if ($modoPagamento === 'abater') {
+            abaterDiferencaEmRepasses($pdo, $operacaoId);
+        } elseif ($modoPagamento) {
             registrarPagamentoCliente($pdo, $operacaoId, $modoPagamento, ($dados['data_pagamento_cliente'] ?? '') ?: $dataBase, $contaPagamento,
                 ($dados['valor_pago_cliente'] ?? 0) ?: null, $dados['resto_cliente'] ?? 'desconto', ($dados['vencimento_resto_cliente'] ?? '') ?: null,
                 $dados['pagamentos_extra'] ?? []);
@@ -332,6 +341,88 @@ function registrarPagamentoCliente(PDO $pdo, int $operacaoId, string $modo, stri
 }
 
 /**
+ * Em vez de pagar a diferença ao cliente, abate do que ele ainda me deve:
+ * entra nos repasses em aberto dele (do mais antigo ao mais novo), corrigidos
+ * até a data base como os outros repasses da operação, até zerar a diferença.
+ * Ex.: deve 9.000,00 e a operação deu 1.000,00 a favor dele → o repasse de
+ * 9.000,00 fica com ~8.000,00 em aberto e a diferença zera.
+ * O que os repasses não cobrem continua a pagar. Devolve quanto abateu.
+ */
+function abaterDiferencaEmRepasses(PDO $pdo, int $operacaoId): float
+{
+    $stmt = $pdo->prepare('SELECT * FROM operacoes WHERE id = ?');
+    $stmt->execute([$operacaoId]);
+    $op = $stmt->fetch();
+    if (!$op || pagamentoClienteOperacao($pdo, $op)['situacao'] !== 'nao_lancado') {
+        throw new InvalidArgumentException('O pagamento ao cliente desta operação já foi lançado ou agendado.');
+    }
+    $falta = round((float) $op['saldo'], 2);
+    $taxa = (float) $op['taxa'];
+    $insUso = $pdo->prepare('INSERT INTO operacao_adiantamentos (operacao_id, adiantamento_id, valor_usado, valor_perdoado, abatimento, dias, juros) VALUES (?, ?, ?, 0, 1, ?, ?)');
+    $updUso = $pdo->prepare('UPDATE adiantamentos SET valor_utilizado = valor_utilizado + ? WHERE id = ?');
+    $usado = $juros = 0.0;
+    foreach (adiantamentosEmAberto($pdo, (int) $op['cliente_id']) as $a) {
+        if ($falta < 0.01) {
+            break;
+        }
+        if ((int) $a['operacao_origem_id'] === $operacaoId || $a['credito']) {
+            continue;
+        }
+        $dias = max(0, diasEntre($a['data'], $op['data_base']));
+        $corrigido = fn (float $v) => round($v + jurosSimples($v, $taxa, $dias), 2);
+        $u = round((float) $a['em_aberto'], 2);
+        if ($corrigido($u) > $falta) {
+            // Só uma parte: o maior valor que, corrigido, cabe na diferença.
+            $u = floor($falta / (1 + $taxa / 100 / 30 * $dias) * 100) / 100;
+            while ($corrigido(round($u + 0.01, 2)) <= $falta) {
+                $u = round($u + 0.01, 2);
+            }
+            while ($u > 0 && $corrigido($u) > $falta) {
+                $u = round($u - 0.01, 2);
+            }
+        }
+        if ($u <= 0) {
+            continue;
+        }
+        $j = jurosSimples($u, $taxa, $dias);
+        $insUso->execute([$operacaoId, $a['id'], $u, $dias, $j]);
+        $updUso->execute([$u, $a['id']]);
+        $usado += $u;
+        $juros += $j;
+        $falta = round($falta - $u - $j, 2);
+    }
+    if ($usado <= 0) {
+        throw new InvalidArgumentException('Este cliente não tem repasse em aberto para abater a diferença.');
+    }
+    // Sobrou centavo que a correção não fecha: fica como arredondamento.
+    $pdo->prepare('UPDATE operacoes SET valor_emprestado = valor_emprestado + ?, juros_emprestimo = juros_emprestimo + ?,
+            emprestado_atualizado = emprestado_atualizado + ?, saldo = total_liquido - emprestado_atualizado, desconto_pagamento = ? WHERE id = ?')
+        ->execute([round($usado, 2), round($juros, 2), round($usado + $juros, 2), $falta > 0 && $falta < 0.05 ? $falta : 0, $operacaoId]);
+    return round($usado + $juros, 2);
+}
+
+/** Desfaz o abatimento da diferença nos repasses: eles voltam a ficar em aberto e a diferença volta a ficar a pagar. */
+function desfazerAbatimentoRepasses(PDO $pdo, int $operacaoId): void
+{
+    $stmt = $pdo->prepare('SELECT id, adiantamento_id, valor_usado, juros FROM operacao_adiantamentos WHERE operacao_id = ? AND abatimento = 1');
+    $stmt->execute([$operacaoId]);
+    $usado = $juros = 0.0;
+    $upd = $pdo->prepare('UPDATE adiantamentos SET valor_utilizado = GREATEST(0, valor_utilizado - ?) WHERE id = ?');
+    foreach ($stmt->fetchAll() as $u) {
+        $upd->execute([$u['valor_usado'], $u['adiantamento_id']]);
+        $usado += (float) $u['valor_usado'];
+        $juros += (float) $u['juros'];
+    }
+    if ($usado <= 0) {
+        return;
+    }
+    $pdo->prepare('DELETE FROM operacao_adiantamentos WHERE operacao_id = ? AND abatimento = 1')->execute([$operacaoId]);
+    $pdo->prepare('UPDATE operacoes SET valor_emprestado = valor_emprestado - ?, juros_emprestimo = juros_emprestimo - ?,
+            emprestado_atualizado = emprestado_atualizado - ?, saldo = total_liquido - emprestado_atualizado WHERE id = ?')
+        ->execute([round($usado, 2), round($juros, 2), round($usado + $juros, 2), $operacaoId]);
+}
+
+/**
  * Como está o pagamento da diferença ao cliente:
  * situacao: sem_diferenca | nao_lancado | pago | agendado | parcial;
  * imediato (pago na hora), pago (total pago), desconto (arredondamento),
@@ -387,6 +478,7 @@ function desfazerPagamentoCliente(PDO $pdo, int $operacaoId): void
     $pdo->prepare('DELETE FROM contas_pagar WHERE operacao_id = ?')->execute([$operacaoId]);
     removerMovimentacoes($pdo, 'operacao', $operacaoId);
     $pdo->prepare('UPDATE operacoes SET valor_pago_cliente = 0, desconto_pagamento = 0, conta_pagamento_id = NULL WHERE id = ?')->execute([$operacaoId]);
+    desfazerAbatimentoRepasses($pdo, $operacaoId);
 }
 
 /** Desfaz a operação inteira — só enquanto nenhum título foi recebido/devolvido. */
@@ -508,11 +600,15 @@ function editarOperacao(PDO $pdo, int $operacaoId, string $dataBase, float $taxa
         recalcularTituloOperacao($pdo, (int) $tituloId);
     }
 
-    $stmt = $pdo->prepare('SELECT oa.id, oa.valor_usado, a.data FROM operacao_adiantamentos oa JOIN adiantamentos a ON a.id = oa.adiantamento_id WHERE oa.operacao_id = ?');
+    $stmt = $pdo->prepare('SELECT oa.id, oa.valor_usado, a.data, a.credito FROM operacao_adiantamentos oa JOIN adiantamentos a ON a.id = oa.adiantamento_id WHERE oa.operacao_id = ?');
     $stmt->execute([$operacaoId]);
     $upd = $pdo->prepare('UPDATE operacao_adiantamentos SET dias = ?, juros = ? WHERE id = ?');
     $usado = $juros = 0.0;
     foreach ($stmt->fetchAll() as $u) {
+        if ($u['credito']) { // crédito ao cliente: sem correção, abate dos repasses
+            $usado -= (float) $u['valor_usado'];
+            continue;
+        }
         $dias = max(0, diasEntre($u['data'], $dataBase));
         $j = jurosSimples((float) $u['valor_usado'], $taxa, $dias);
         $upd->execute([$dias, $j, $u['id']]);

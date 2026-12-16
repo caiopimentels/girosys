@@ -137,7 +137,7 @@ if ($id) {
         $stmt = $pdo->prepare('SELECT a.*, c.nome AS conta_nome, pg.nome AS pagador_nome FROM adiantamentos a LEFT JOIN contas_bancarias c ON c.id = a.conta_id LEFT JOIN pessoas pg ON pg.id = a.pagador_id WHERE a.cliente_id = ? AND a.data BETWEEN ? AND ?' . $filtroRepasses . ' ORDER BY a.data, a.id');
         $stmt->execute([$id, $repDeSql, $repAteSql]);
         $adiantamentos = $stmt->fetchAll();
-        $stmt = $pdo->prepare('SELECT COALESCE(SUM(valor - valor_utilizado), 0) FROM adiantamentos WHERE cliente_id = ? AND data < ?');
+        $stmt = $pdo->prepare('SELECT COALESCE(SUM(IF(credito = 1, -1, 1) * (valor - valor_utilizado)), 0) FROM adiantamentos WHERE cliente_id = ? AND data < ?');
         $stmt->execute([$id, $repDeSql]);
         $saldoAntesRepasses = (float) $stmt->fetchColumn();
         $adiantadoAberto = totalAdiantadoEmAberto($pdo, $id);
@@ -398,16 +398,18 @@ $filtroAba = function (string $aba, string $prefixo, ?string $situacao, string $
                     <?php if (!$adiantamentos): ?><tr><td colspan="7" class="text-center text-muted py-3">Nenhum repasse<?= $repDe || $repAte ? ' no período' : '' ?>.</td></tr><?php endif; ?>
                     <?php foreach ($adiantamentos as $a):
                         $aberto = round($a['valor'] - $a['valor_utilizado'], 2);
-                        $corrigido = $aberto > 0.004 ? $aberto + jurosSimples($aberto, (float) $pessoa['taxa_padrao'], max(0, diasEntre($a['data'], $hojeRep))) : 0;
+                        // Crédito ao cliente: a favor dele, sem correção — abate do saldo.
+                        $corrigido = $aberto > 0.004 ? ($a['credito'] ? -$aberto : $aberto + jurosSimples($aberto, (float) $pessoa['taxa_padrao'], max(0, diasEntre($a['data'], $hojeRep)))) : 0;
+                        $aberto = $a['credito'] ? -$aberto : $aberto;
                         $saldoRep += $corrigido; $totValor += $a['valor']; $totUsado += $a['valor_utilizado']; $totAberto += $aberto; $totCorrigido += $corrigido; ?>
                         <tr>
                             <td class="text-num"><?= formatDate($a['data']) ?></td>
-                            <td><?= e($a['descricao']) ?: '-' ?></td>
+                            <td><?= $a['credito'] ? '<span class="badge text-bg-success me-1">Crédito ao cliente</span>' : '' ?><?= e($a['descricao']) ?: ($a['credito'] ? '' : '-') ?></td>
                             <td><?= e($a['pagador_nome'] ?? '') ?: '<span class="text-muted">-</span>' ?></td>
                             <td><?= e($a['conta_nome'] ?? '—') ?></td>
                             <?php // Usado só em parte numa operação: o valor que conta é o que ainda falta. ?>
-                            <td class="text-end text-num"><?= formatMoney($aberto > 0.004 ? $aberto : $a['valor']) ?></td>
-                            <td class="text-end text-num"><?= $aberto > 0.004 ? formatMoney($corrigido) : '<span class="text-muted">quitado</span>' ?></td>
+                            <td class="text-end text-num"><?= formatMoney(abs($aberto) > 0.004 ? $aberto : $a['valor']) ?></td>
+                            <td class="text-end text-num"><?= abs($aberto) > 0.004 ? formatMoney($corrigido) : '<span class="text-muted">' . ($a['credito'] ? 'usado' : 'quitado') . '</span>' ?></td>
                             <td class="text-end text-num fw-semibold <?= $saldoRep > 0.004 ? 'valor-negativo' : '' ?>"><?= formatMoney($saldoRep) ?></td>
                         </tr>
                     <?php endforeach; ?>

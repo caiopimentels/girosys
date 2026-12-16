@@ -175,7 +175,16 @@ if (isset($_GET['imprimir'])) {
 <div class="folha">
     <div class="d-flex justify-content-between align-items-start border-bottom pb-2 mb-2">
         <div><div class="fw-bold fs-5"><?= e(nomeSistema()) ?></div><div class="text-muted">Relatório de contas a receber<?= $agrupado ? ' · agrupado por pagador' : '' ?></div></div>
-        <div class="text-end small text-muted"><?= e(implode(' · ', $filtrosRel)) ?><br>Emitido em <?= date('d/m/Y H:i') ?></div>
+        <div class="text-end small text-muted"><span data-col="filtros"><?= e(implode(' · ', $filtrosRel)) ?><br></span>Emitido em <?= date('d/m/Y H:i') ?></div>
+    </div>
+    <?php // Escolher as colunas (ex.: relatório para o pagador sem o nome do cliente). Fica lembrado neste computador. ?>
+    <div class="nao-imprimir alert alert-light border py-2 small d-flex flex-wrap gap-3 align-items-center" id="escolha-colunas">
+        <strong>Colunas:</strong>
+        <?php foreach (['vencimento' => 'Vencimento', 'tipo' => 'Tipo', 'pagador' => 'Pagador', 'cliente' => 'Cliente', 'numero' => 'Nº', 'conta' => 'Conta', 'valor' => 'Valor', 'atualizado' => 'Atualizado hoje', 'situacao' => 'Situação', 'filtros' => 'Filtros usados (no topo)'] as $col => $rotulo): ?>
+            <label class="form-check-label"><input type="checkbox" class="form-check-input me-1" value="<?= $col ?>" checked> <?= $rotulo ?></label>
+        <?php endforeach; ?>
+        <span class="text-muted">· desmarque o que não deve sair no papel/PDF</span>
+        <button type="button" class="btn btn-sm btn-brand ms-auto" onclick="window.print()"><i class="bi bi-printer"></i> Imprimir / salvar PDF</button>
     </div>
     <?php
     // Uma linha de título no relatório (no agrupado, sem a coluna Pagador: ele é o grupo).
@@ -184,15 +193,15 @@ if (isset($_GET['imprimir'])) {
         $st = statusTelaReceber($t);
         ?>
             <tr>
-                <td class="text-num <?= $st === 'vencido' ? 'valor-negativo' : '' ?>"><?= formatDate($t['data_vencimento']) ?></td>
-                <td><?= e(tipoTituloLabel($t['tipo'])) ?></td>
-                <?php if ($comPagador): ?><td><?= e($t['emitente_nome'] ?? $t['descricao'] ?? '-') ?></td><?php endif; ?>
-                <td><?= e($t['cliente_nome'] ?? '-') ?></td>
-                <td><?= e($t['numero_titulo'] ?: $t['boleto_nosso_numero']) ?: '-' ?></td>
-                <td><?= e($t['conta_nome'] ?? '—') ?></td>
-                <td class="text-end text-num"><?= formatMoney($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor']) ?></td>
-                <td class="text-end text-num <?= $at['total'] > $t['valor'] + 0.004 ? 'valor-negativo' : '' ?>"><?= $t['status'] === 'recebido' ? '-' : formatMoney($at['total']) ?></td>
-                <td><?= $st === 'vencido' || $st === 'devolvido' ? ($st === 'vencido' ? 'Vencido' : 'Devolvido') . ($at['dias'] ? ' há ' . $at['dias'] . ' dia' . ($at['dias'] > 1 ? 's' : '') : '')
+                <td data-col="vencimento" class="text-num <?= $st === 'vencido' ? 'valor-negativo' : '' ?>"><?= formatDate($t['data_vencimento']) ?></td>
+                <td data-col="tipo"><?= e(tipoTituloLabel($t['tipo'])) ?></td>
+                <?php if ($comPagador): ?><td data-col="pagador"><?= e($t['emitente_nome'] ?? $t['descricao'] ?? '-') ?></td><?php endif; ?>
+                <td data-col="cliente"><?= e($t['cliente_nome'] ?? '-') ?></td>
+                <td data-col="numero"><?= e($t['numero_titulo'] ?: $t['boleto_nosso_numero']) ?: '-' ?></td>
+                <td data-col="conta"><?= e($t['conta_nome'] ?? '—') ?></td>
+                <td data-col="valor" class="text-end text-num"><?= formatMoney($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor']) ?></td>
+                <td data-col="atualizado" class="text-end text-num <?= $at['total'] > $t['valor'] + 0.004 ? 'valor-negativo' : '' ?>"><?= $t['status'] === 'recebido' ? '-' : formatMoney($at['total']) ?></td>
+                <td data-col="situacao"><?= $st === 'vencido' || $st === 'devolvido' ? ($st === 'vencido' ? 'Vencido' : 'Devolvido') . ($at['dias'] ? ' há ' . $at['dias'] . ' dia' . ($at['dias'] > 1 ? 's' : '') : '')
                     : (['pendente' => 'Pendente', 'recebido' => 'Recebido ' . formatDate($t['data_recebimento']), 'cancelado' => 'Cancelado', 'renegociado' => 'Renegociado', 'transferido' => 'Devolvido ao cliente'][$st] ?? $st) ?></td>
             </tr>
         <?php
@@ -203,11 +212,11 @@ if (isset($_GET['imprimir'])) {
     ?>
     <?php if (!$agrupado): ?>
     <table class="table table-sm align-middle">
-        <thead><tr><th>Vencimento</th><th>Tipo</th><th>Pagador</th><th>Cliente</th><th>Nº</th><th>Conta</th><th class="text-end">Valor</th><th class="text-end">Atualizado hoje</th><th>Situação</th></tr></thead>
+        <thead><tr><th data-col="vencimento">Vencimento</th><th data-col="tipo">Tipo</th><th data-col="pagador">Pagador</th><th data-col="cliente">Cliente</th><th data-col="numero">Nº</th><th data-col="conta">Conta</th><th data-col="valor" class="text-end">Valor</th><th data-col="atualizado" class="text-end">Atualizado hoje</th><th data-col="situacao">Situação</th></tr></thead>
         <tbody>
         <?php foreach ($titulos as $t) { $linhaRel($t, true); } ?>
         <?php if (!$titulos): ?><tr><td colspan="9" class="text-center text-muted py-3">Nada com esses filtros.</td></tr><?php endif; ?>
-        <tr class="linha-total"><td colspan="6"><?= count($titulos) ?> título(s)</td><td class="text-end text-num"><?= formatMoney($total) ?></td><td class="text-end text-num"><?= formatMoney($totalAtualizado) ?></td><td></td></tr>
+        <tr class="linha-total"><td colspan="6" data-junta="vencimento tipo pagador cliente numero conta"><?= count($titulos) ?> título(s)</td><td data-col="valor" class="text-end text-num"><?= formatMoney($total) ?></td><td data-col="atualizado" class="text-end text-num"><?= formatMoney($totalAtualizado) ?></td><td data-col="situacao"></td></tr>
         </tbody>
     </table>
     <?php else:
@@ -241,20 +250,40 @@ if (isset($_GET['imprimir'])) {
 
     <div class="fw-semibold text-uppercase small mb-1" style="letter-spacing: .06em;">Títulos de cada pagador</div>
     <table class="table table-sm align-middle">
-        <thead><tr><th>Vencimento</th><th>Tipo</th><th>Cliente</th><th>Nº</th><th>Conta</th><th class="text-end">Valor</th><th class="text-end">Atualizado hoje</th><th>Situação</th></tr></thead>
+        <thead><tr><th data-col="vencimento">Vencimento</th><th data-col="tipo">Tipo</th><th data-col="cliente">Cliente</th><th data-col="numero">Nº</th><th data-col="conta">Conta</th><th data-col="valor" class="text-end">Valor</th><th data-col="atualizado" class="text-end">Atualizado hoje</th><th data-col="situacao">Situação</th></tr></thead>
         <?php foreach ($resumo as $chave => $r): ?>
         <tbody class="grupo-cliente">
-            <tr class="linha-grupo"><td colspan="8"><?= e($r['nome']) ?><?= $r['documento'] ? ' <span class="fw-normal text-muted">· ' . e(documentoFormatado($r['documento'])) . '</span>' : '' ?></td></tr>
+            <tr class="linha-grupo"><td colspan="8" data-junta="vencimento tipo cliente numero conta valor atualizado situacao"><?= e($r['nome']) ?><?= $r['documento'] ? ' <span class="fw-normal text-muted">· ' . e(documentoFormatado($r['documento'])) . '</span>' : '' ?></td></tr>
             <?php foreach ($grupos[$chave] as $t) { $linhaRel($t, false); } ?>
-            <tr class="linha-subtotal"><td colspan="5">Total de <?= e($r['nome']) ?> · <?= $r['qtd'] ?> título(s)</td><td class="text-end text-num"><?= formatMoney($r['valor']) ?></td><td class="text-end text-num"><?= formatMoney($r['atualizado']) ?></td><td></td></tr>
+            <tr class="linha-subtotal"><td colspan="5" data-junta="vencimento tipo cliente numero conta">Total de <?= e($r['nome']) ?> · <?= $r['qtd'] ?> título(s)</td><td data-col="valor" class="text-end text-num"><?= formatMoney($r['valor']) ?></td><td data-col="atualizado" class="text-end text-num"><?= formatMoney($r['atualizado']) ?></td><td data-col="situacao"></td></tr>
         </tbody>
         <?php endforeach; ?>
-        <tbody><tr class="linha-total"><td colspan="5">Total geral · <?= count($titulos) ?> título(s)</td><td class="text-end text-num"><?= formatMoney($total) ?></td><td class="text-end text-num"><?= formatMoney($totalAtualizado) ?></td><td></td></tr></tbody>
+        <tbody><tr class="linha-total"><td colspan="5" data-junta="vencimento tipo cliente numero conta">Total geral · <?= count($titulos) ?> título(s)</td><td data-col="valor" class="text-end text-num"><?= formatMoney($total) ?></td><td data-col="atualizado" class="text-end text-num"><?= formatMoney($totalAtualizado) ?></td><td data-col="situacao"></td></tr></tbody>
     </table>
     <?php endif; ?>
     <div class="text-center mt-3 nao-imprimir"><button class="btn btn-brand" onclick="window.print()">Imprimir / salvar PDF</button></div>
 </div>
-<script>window.addEventListener('load', () => setTimeout(() => window.print(), 300));</script>
+<script>
+(function () {
+    const chave = 'girosys.receber.colunasOcultas';
+    const caixas = [...document.querySelectorAll('#escolha-colunas input')];
+    const estilo = document.head.appendChild(document.createElement('style'));
+    function aplicar() {
+        const ocultas = caixas.filter((c) => !c.checked).map((c) => c.value);
+        estilo.textContent = ocultas.map((c) => `[data-col="${c}"]{display:none !important}`).join('');
+        // Linhas de total/grupo: a célula que junta colunas encolhe junto.
+        document.querySelectorAll('[data-junta]').forEach((td) => {
+            const n = td.dataset.junta.split(' ').filter((c) => !ocultas.includes(c)).length;
+            td.style.display = n ? '' : 'none';
+            td.colSpan = Math.max(1, n);
+        });
+        localStorage.setItem(chave, JSON.stringify(ocultas));
+    }
+    const salvas = JSON.parse(localStorage.getItem(chave) || '[]');
+    caixas.forEach((c) => { c.checked = !salvas.includes(c.value); c.addEventListener('change', aplicar); });
+    aplicar();
+})();
+</script>
 </body>
 </html>
     <?php
@@ -385,11 +414,11 @@ require __DIR__ . '/../../includes/layout_header.php';
         <thead><tr>
             <th style="width: 32px;"><input type="checkbox" class="form-check-input selecao-todos" title="Marcar todos"></th>
             <th style="width: 50px;"></th>
-            <th>Pagador</th><th>Cobrança</th><th>Vencimento</th><th class="text-end">Valor</th><th>Status</th><th class="text-end" style="width: 60px;">Ações</th>
+            <th>Pagador</th><th>Cobrança</th><th>Vencimento</th><th class="text-end">Valor</th><th class="text-end">Valor pago</th><th>Status</th><th class="text-end" style="width: 60px;">Ações</th>
         </tr></thead>
         <tbody>
         <?php if (!$titulos): ?>
-            <tr><td colspan="8" class="text-center text-muted py-5">Nenhum título por aqui.</td></tr>
+            <tr><td colspan="9" class="text-center text-muted py-5">Nenhum título por aqui.</td></tr>
         <?php endif; ?>
         <?php foreach ($titulos as $t):
             $at = $atualizacoes[$t['id']];
@@ -420,11 +449,12 @@ require __DIR__ . '/../../includes/layout_header.php';
                     </div>
                 </td>
                 <td>
-                    <div><?= e(tipoTituloLabel($t['tipo'])) ?><?php if ($temBoleto): ?> <i class="bi bi-upc-scan text-muted" title="Boleto no banco: <?= e(rotuloSituacaoBoleto($t['boleto_situacao'])) ?>"></i><?php endif; ?></div>
-                    <div class="sub text-truncate" style="max-width: 220px;">
+                    <?php // Nosso número em cima (é por ele que se procura no banco); embaixo o resto, sem cortar. ?>
+                    <div class="text-nowrap"><?= $t['boleto_nosso_numero'] ? 'nosso nº ' . e($t['boleto_nosso_numero']) : e(tipoTituloLabel($t['tipo'])) ?><?php if ($temBoleto): ?> <i class="bi bi-upc-scan text-muted" title="Boleto no banco: <?= e(rotuloSituacaoBoleto($t['boleto_situacao'])) ?>"></i><?php endif; ?></div>
+                    <div class="sub" style="max-width: 300px;">
                         <?= e(implode(' · ', array_filter([
-                            $t['numero_titulo'] ? 'nº ' . $t['numero_titulo'] : null,
-                            $t['boleto_nosso_numero'] && $t['boleto_nosso_numero'] !== $t['numero_titulo'] ? 'nosso nº ' . $t['boleto_nosso_numero'] : null,
+                            $t['boleto_nosso_numero'] ? tipoTituloLabel($t['tipo']) : null,
+                            $t['numero_titulo'] && $t['numero_titulo'] !== $t['boleto_nosso_numero'] ? 'nº ' . $t['numero_titulo'] : null,
                             $t['boleto_emitido_em'] ? 'emitido ' . date('d/m/y', strtotime($t['boleto_emitido_em'])) : null,
                             $t['conta_nome'],
                         ])) ?: '—') ?>
@@ -432,9 +462,12 @@ require __DIR__ . '/../../includes/layout_header.php';
                 </td>
                 <td class="text-num"><?= formatDate($t['data_vencimento']) ?></td>
                 <td class="text-end text-num">
-                    <div class="valor"><?= formatMoney($t['status'] === 'recebido' ? $t['valor_recebido'] : $t['valor']) ?></div>
-                    <?php if ($t['status'] === 'recebido'): ?><div class="sub">em <?= formatDate($t['data_recebimento']) ?></div>
-                    <?php elseif ($at['dias'] > 0 && $at['total'] > $t['valor']): ?><div class="sub valor-negativo" title="Com juros/multa até hoje"><?= formatMoney($at['total']) ?> hoje</div><?php endif; ?>
+                    <div class="valor"><?= formatMoney($t['valor']) ?></div>
+                    <?php if ($t['status'] !== 'recebido' && $at['dias'] > 0 && $at['total'] > $t['valor']): ?><div class="sub valor-negativo" title="Com juros/multa até hoje"><?= formatMoney($at['total']) ?> hoje</div><?php endif; ?>
+                </td>
+                <td class="text-end text-num">
+                    <?php if ($t['status'] === 'recebido'): ?><div class="valor valor-positivo"><?= formatMoney($t['valor_recebido']) ?></div><div class="sub">em <?= formatDate($t['data_recebimento']) ?></div>
+                    <?php else: ?><span class="text-muted">—</span><?php endif; ?>
                 </td>
                 <td><span class="status-pilula <?= $cor ?>"><?= e($textoStatus) ?></span></td>
                 <td class="text-end" onclick="event.stopPropagation()">
@@ -451,7 +484,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                                 <button type="button" class="dropdown-item text-danger" onclick="excluirTitulo(<?= (int) $t['id'] ?>, <?= e(json_encode('Excluir este título?' . ($t['operacao_id'] ? ' Os totais da operação serão recalculados.' : ''))) ?>)"><i class="bi bi-trash me-2"></i>Excluir</button>
                             <?php else: ?>
                                 <span class="dropdown-item disabled small" style="white-space: normal; max-width: 260px;"><i class="bi bi-trash me-2"></i><?= e(match ($t['status']) {
-                                    'recebido' => 'Excluir: estorne o recebimento antes',
+                                    'recebido' => baixaConfirmadaPeloBanco($t) ? 'Pago e confirmado pelo banco: não pode ser excluído' : 'Excluir: estorne o recebimento antes',
                                     'transferido' => 'Excluir: desfaça a devolução ao cliente antes',
                                     'renegociado' => 'Excluir: desfaça a renegociação antes',
                                     default => 'Já voltou devolvido: fica no histórico do pagador',
@@ -543,52 +576,13 @@ function mostrarBarraSelecao() {
 document.addEventListener('change', mostrarBarraSelecao);
 document.addEventListener('selecao-mudou', mostrarBarraSelecao);
 mostrarBarraSelecao();
-// PDF dos boletos marcados: busca um por um no Inter (boleto_pdf.php) e junta
-// tudo num arquivo só aqui no navegador (pdf-lib), pronto para imprimir.
-async function baixarPdfsBoletos(botao) {
+// PDF dos boletos marcados, num arquivo só (assets/js/boletos-pdf.js).
+function baixarPdfsBoletos(botao) {
     const marcados = [...document.querySelectorAll('.selecao-item:checked')];
     const comBoleto = marcados.filter((c) => c.dataset.pdf === '1');
     if (!comBoleto.length) { alert(marcados.length ? 'Nenhum dos marcados tem boleto registrado no banco.' : 'Marque os títulos.'); return; }
-    if (comBoleto.length > 100) { alert('Marque no máximo 100 por vez.'); return; }
-    const textoOriginal = botao.innerHTML;
-    botao.disabled = true;
-    const falhas = marcados.filter((c) => c.dataset.pdf !== '1').map((c) => c.dataset.nome + ': sem boleto no banco');
-    try {
-        if (!window.PDFLib) {
-            await new Promise((ok, erro) => {
-                const s = document.createElement('script');
-                s.src = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
-                s.onload = ok; s.onerror = () => erro(new Error('Não consegui carregar o juntador de PDF.'));
-                document.head.appendChild(s);
-            });
-        }
-        const final = await PDFLib.PDFDocument.create();
-        for (let i = 0; i < comBoleto.length; i++) {
-            botao.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Baixando ' + (i + 1) + ' de ' + comBoleto.length + '...';
-            try {
-                const r = await fetch('/receber/boleto_pdf.php?id=' + comBoleto[i].value);
-                if (!(r.headers.get('Content-Type') || '').includes('pdf')) throw new Error((await r.text()).replace(/<[^>]+>/g, '').slice(0, 150));
-                const doc = await PDFLib.PDFDocument.load(await r.arrayBuffer());
-                (await final.copyPages(doc, doc.getPageIndices())).forEach((p) => final.addPage(p));
-            } catch (e) {
-                falhas.push(comBoleto[i].dataset.nome + ': ' + e.message);
-            }
-        }
-        if (final.getPageCount()) {
-            const blob = new Blob([await final.save()], { type: 'application/pdf' });
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(blob);
-            link.download = 'boletos-' + new Date().toISOString().slice(0, 10) + '.pdf';
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-        }
-        if (falhas.length) alert('Ficaram de fora (' + falhas.length + '):\n' + falhas.join('\n'));
-    } catch (e) {
-        alert(e.message);
-    } finally {
-        botao.disabled = false;
-        botao.innerHTML = textoOriginal;
-    }
+    juntarPdfsBoletos(botao, comBoleto.map((c) => ({ id: c.value, nome: c.dataset.nome })),
+        marcados.filter((c) => c.dataset.pdf !== '1').map((c) => c.dataset.nome + ': sem boleto no banco'));
 }
 function excluirTitulo(id, pergunta) {
     if (!confirm(pergunta)) return;

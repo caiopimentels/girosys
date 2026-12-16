@@ -40,6 +40,32 @@ $pageAction = '<a href="/operacoes/form.php" class="btn btn-brand"><i class="bi 
 require __DIR__ . '/../../includes/layout_header.php';
 ?>
 
+<?php $rascunhos = $pdo->query('SELECT r.*, u.nome AS usuario_nome FROM operacoes_rascunhos r LEFT JOIN usuarios u ON u.id = r.usuario_id ORDER BY r.atualizado_em DESC')->fetchAll(); ?>
+<?php if ($rascunhos): ?>
+<div class="secao">
+    <div class="secao-titulo"><i class="bi bi-floppy"></i> Orçamentos salvos <span class="text-muted small fw-normal">(ainda não são operações)</span></div>
+    <div class="card">
+        <div class="table-responsive">
+            <table class="table table-sm table-hover mb-0 align-middle">
+                <thead><tr><th>#</th><th>Cliente</th><th class="text-end">Títulos</th><th>Salvo em</th><th>Por</th><th></th></tr></thead>
+                <tbody>
+                <?php foreach ($rascunhos as $r): ?>
+                    <tr class="cursor-pointer" onclick="window.location='/operacoes/form.php?rascunho=<?= (int) $r['id'] ?>'">
+                        <td class="text-muted"><?= (int) $r['id'] ?></td>
+                        <td><?= e($r['cliente_nome'] ?: '—') ?></td>
+                        <td class="text-end text-num"><?= formatMoney($r['total']) ?></td>
+                        <td class="text-num"><?= formatDateTime($r['atualizado_em']) ?></td>
+                        <td><?= e($r['usuario_nome'] ?? '—') ?></td>
+                        <td class="text-end"><a href="/operacoes/form.php?rascunho=<?= (int) $r['id'] ?>" class="btn btn-sm btn-outline-secondary"><i class="bi bi-pencil"></i> Continuar</a></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <div class="filtros">
     <form method="get">
         <input type="text" name="busca" class="form-control form-control-sm" placeholder="Cliente" value="<?= e($busca) ?>" style="width: 220px;">

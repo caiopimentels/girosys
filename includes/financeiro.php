@@ -147,9 +147,18 @@ function baixarReceber(PDO $pdo, array $titulo, string $data, float $valor, int 
     lancarMovimentacao($pdo, $contaId, $data, 'entrada', $valor, 'Recebimento: ' . descricaoReceber($pdo, $titulo), 'receber', (int) $titulo['id']);
 }
 
+/** Pago por boleto/Pix e confirmado pelo banco: a baixa é imutável (como no UniPHD). */
+function baixaConfirmadaPeloBanco(array $titulo): bool
+{
+    return $titulo['status'] === 'recebido' && ($titulo['boleto_situacao'] ?? null) === 'RECEBIDO';
+}
+
 /** Volta o título para pendente (ou devolvido, se já tinha voltado antes) e tira do extrato. */
 function estornarReceber(PDO $pdo, array $titulo): void
 {
+    if (baixaConfirmadaPeloBanco($titulo)) {
+        throw new InvalidArgumentException('Este título foi pago por boleto/Pix e confirmado pelo banco: a baixa não pode ser estornada.');
+    }
     removerMovimentacoes($pdo, 'receber', (int) $titulo['id']);
     $pdo->prepare(
         'UPDATE contas_receber SET status = ?, data_recebimento = NULL, valor_recebido = NULL, acrescimo = NULL, conta_recebimento_id = NULL WHERE id = ?'

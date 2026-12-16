@@ -24,7 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'excluir
         $stmt->execute([$a['cliente_id']]);
         registrarAtividade('repasses', 'exclusao', 'Repasse #' . $a['id'] . ' excluído: ' . $stmt->fetchColumn() . ' · ' . formatMoney($a['valor']) . ' em ' . formatDate($a['data']));
         $pdo->commit();
-        flash('success', 'Repasse excluído; o valor voltou para a conta.');
+        flash('success', $a['credito'] ? 'Crédito do cliente excluído.' : 'Repasse excluído; o valor voltou para a conta.');
     }
     redirect('/adiantamentos/listar.php');
 }
@@ -55,12 +55,13 @@ $adiantamentos = $stmt->fetchAll();
 $porCliente = [];
 $hoje = date('Y-m-d');
 foreach ($pdo->query('SELECT a.*, p.nome AS cliente_nome, p.taxa_padrao FROM adiantamentos a JOIN pessoas p ON p.id = a.cliente_id WHERE a.valor - a.valor_utilizado > 0.004')->fetchAll() as $a) {
-    $aberto = $a['valor'] - $a['valor_utilizado'];
+    // Crédito ao cliente abate do que ele deve (sem correção).
+    $aberto = ($a['credito'] ? -1 : 1) * ($a['valor'] - $a['valor_utilizado']);
     $c = &$porCliente[$a['cliente_id']];
     $c['nome'] = $a['cliente_nome'];
     $c['taxa'] = $a['taxa_padrao'];
     $c['aberto'] = ($c['aberto'] ?? 0) + $aberto;
-    $c['corrigido'] = ($c['corrigido'] ?? 0) + $aberto + jurosSimples($aberto, (float) $a['taxa_padrao'], max(0, diasEntre($a['data'], $hoje)));
+    $c['corrigido'] = ($c['corrigido'] ?? 0) + $aberto + ($a['credito'] ? 0 : jurosSimples($aberto, (float) $a['taxa_padrao'], max(0, diasEntre($a['data'], $hoje))));
     unset($c);
 }
 uasort($porCliente, fn ($a, $b) => $b['aberto'] <=> $a['aberto']);
@@ -68,7 +69,8 @@ uasort($porCliente, fn ($a, $b) => $b['aberto'] <=> $a['aberto']);
 $pageTitle = 'Repasses a clientes';
 $pageBreadcrumb = 'Operações';
 $activeMenu = 'adiantamentos';
-$pageAction = '<a href="/adiantamentos/form.php" class="btn btn-brand"><i class="bi bi-plus-lg"></i> Novo repasse</a>';
+$pageAction = '<a href="/adiantamentos/form.php?credito=1" class="btn btn-outline-secondary"><i class="bi bi-gift"></i> Crédito ao cliente</a>'
+    . '<a href="/adiantamentos/form.php" class="btn btn-brand"><i class="bi bi-plus-lg"></i> Novo repasse</a>';
 require __DIR__ . '/../../includes/layout_header.php';
 ?>
 
@@ -124,17 +126,18 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <td><a href="/pessoas/form.php?id=<?= (int) $a['cliente_id'] ?>&tab=cliente" class="text-reset"><?= e($a['cliente_nome']) ?></a></td>
                     <td><?= $a['pagador_id'] ? '<a href="/pessoas/form.php?id=' . (int) $a['pagador_id'] . '" class="text-reset">' . e($a['pagador_nome']) . '</a>' : '<span class="text-muted">-</span>' ?></td>
                     <td>
-                        <?= e($a['descricao']) ?: '-' ?>
+                        <?php if ($a['credito']): ?><span class="badge text-bg-success me-1" title="A favor do cliente: não saiu dinheiro, soma no que ele recebe na próxima operação">Crédito ao cliente</span><?php endif; ?>
+                        <?= e($a['descricao']) ?: ($a['credito'] ? '' : '-') ?>
                         <?php if ($a['operacao_origem_id']): ?> <a href="/operacoes/ver.php?id=<?= (int) $a['operacao_origem_id'] ?>" class="small">ver operação</a><?php endif; ?>
                         <?php if ($a['titulo_origem_id']): ?> <a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $a['titulo_origem_id'] ?>')" class="small">ver título</a><?php endif; ?>
                     </td>
                     <td><?= e($a['conta_nome'] ?? '—') ?></td>
                     <td class="text-end text-num"><?= formatMoney($a['valor']) ?></td>
                     <td class="text-end text-num"><?= formatMoney($a['valor_utilizado']) ?></td>
-                    <td class="text-end text-num <?= $aberto > 0.004 ? 'fw-semibold valor-negativo' : 'text-muted' ?>"><?= formatMoney($aberto) ?></td>
+                    <td class="text-end text-num <?= $aberto > 0.004 ? 'fw-semibold ' . ($a['credito'] ? 'valor-positivo' : 'valor-negativo') : 'text-muted' ?>"><?= $a['credito'] && $aberto > 0.004 ? '−' : '' ?><?= formatMoney($aberto) ?></td>
                     <?= acoesLinha('/adiantamentos/form.php?id=' . (int) $a['id'],
                         (float) $a['valor_utilizado'] == 0 && !$a['operacao_origem_id'] && !$a['titulo_origem_id'] ? '/adiantamentos/listar.php?id=' . (int) $a['id'] : null,
-                        'Excluir este repasse? O valor volta para a conta de onde saiu.', false,
+                        $a['credito'] ? 'Excluir este crédito do cliente?' : 'Excluir este repasse? O valor volta para a conta de onde saiu.', false,
                         $a['titulo_origem_id'] ? 'Veio de título devolvido ao cliente: desfaça no título' : ($a['operacao_origem_id'] ? 'Saldo devedor de operação: sai junto se a operação for excluída' : 'Já usado numa operação: exclua a operação primeiro')) ?>
                 </tr>
             <?php endforeach; ?>
