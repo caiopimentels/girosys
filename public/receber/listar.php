@@ -472,7 +472,8 @@ require __DIR__ . '/../../includes/layout_header.php';
                             $t['conta_nome'],
                         ])) ?: '—') ?>
                     </div>
-                    <?php if ($t['boleto_deposito']): ?><div class="sub text-nowrap" title="Baixa junto com os outros títulos deste boleto quando o pagamento aparecer no extrato do Inter"><i class="bi bi-collection"></i> boleto de depósito nº <?= e($t['boleto_deposito']) ?></div><?php endif; ?>
+                    <?php // Só os 6 últimos dígitos (o número inteiro fica no "title"), para não alargar a coluna. ?>
+                    <?php if ($t['boleto_deposito']): ?><div class="sub text-nowrap" title="Boleto de depósito nº <?= e($t['boleto_deposito']) ?>: baixa junto com os outros títulos dele quando o pagamento aparecer no extrato do Inter"><i class="bi bi-collection"></i> boleto de depósito nº <?= strlen($t['boleto_deposito']) > 6 ? '…' : '' ?><?= e(substr($t['boleto_deposito'], -6)) ?></div><?php endif; ?>
                 </td>
                 <td class="text-num"><?= formatDate($t['data_vencimento']) ?></td>
                 <td class="text-end text-num">
