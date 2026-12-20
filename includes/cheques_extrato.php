@@ -307,8 +307,9 @@ function lerChequesExtrato(PDO $pdo, array $conta, string $de, string $ate): str
         if ($l['valor'] <= 0 || !$l['data']) {
             continue;
         }
-        $doDeposito = titulosBoletoDeposito($pdo, $l);
-        if (!$doDeposito && !lancamentoEhCheque($l)) {
+        // Cada conta faz só o que está marcado na aba API do banco (cheques / boletos de depósito).
+        $doDeposito = (int) ($conta['inter_depositos'] ?? 1) === 1 ? titulosBoletoDeposito($pdo, $l) : [];
+        if (!$doDeposito && ((int) ($conta['inter_cheques'] ?? 1) !== 1 || !lancamentoEhCheque($l))) {
             continue;
         }
         $ja->execute([$conta_, $l['id']]);
@@ -371,7 +372,7 @@ function lerChequesExtrato(PDO $pdo, array $conta, string $de, string $ate): str
             throw $e;
         }
     }
-    $revistos = reverChequesParaConferir($pdo, $conta);
+    $revistos = (int) ($conta['inter_cheques'] ?? 1) === 1 ? reverChequesParaConferir($pdo, $conta) : ['baixado' => 0, 'conciliado' => 0];
     $n['baixado'] += $revistos['baixado'];
     $n['conciliado'] += $revistos['conciliado'];
     return $n['baixado'] . ' cheque(s) baixado(s), ' . $n['conciliado'] . ' já recebido(s) conciliado(s), ' . $n['devolvido'] . ' devolvido(s), '
@@ -424,7 +425,7 @@ function chequesAutomaticos(PDO $pdo, bool $agora = false): array
             AND (cheques_ultima_em IS NULL OR cheques_ultima_em < TIMESTAMP(CURDATE(), cheques_horario))'))->fetchAll();
     $feitas = [];
     foreach ($contas as $conta) {
-        if (pendenciasInter($conta)) {
+        if (pendenciasInter($conta) || !contaLeExtrato($conta)) {
             continue;
         }
         // Marca antes de começar: duas rotinas ao mesmo tempo não leem a mesma conta.

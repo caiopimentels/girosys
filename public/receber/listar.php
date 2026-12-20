@@ -362,6 +362,8 @@ require __DIR__ . '/../../includes/layout_header.php';
     <?php endforeach; ?>
 </div>
 
+<?php // Colunas mais juntas: a lista cabe sem rolar de lado em telas de ~1280px. ?>
+<style>#tabela-receber > :not(caption) > * > * { padding-left: .55rem; padding-right: .55rem; }</style>
 <div class="painel-lista">
     <form method="get" id="form-filtros">
         <input type="hidden" name="situacao" value="<?= e($situacao) ?>">
@@ -423,11 +425,11 @@ require __DIR__ . '/../../includes/layout_header.php';
     </form>
 
 <div class="table-responsive">
-    <table class="table table-hover tabela-limpa align-middle">
+    <table class="table table-hover tabela-limpa align-middle" id="tabela-receber">
         <thead><tr>
             <th style="width: 32px;"><input type="checkbox" class="form-check-input selecao-todos" title="Marcar todos"></th>
             <th style="width: 50px;"></th>
-            <th>Pagador</th><th>Cobrança</th><th>Vencimento</th><th class="text-end">Valor</th><th class="text-end">Valor pago</th><th>Status</th><th class="text-end" style="width: 60px;">Ações</th>
+            <th>Pagador</th><th>Cobrança</th><th style="width: 1%;">Venc.</th><th class="text-end">Valor</th><th class="text-end">Valor pago</th><th>Status</th><th class="text-end" style="width: 60px;">Ações</th>
         </tr></thead>
         <tbody>
         <?php if (!$titulos): ?>
@@ -453,18 +455,18 @@ require __DIR__ . '/../../includes/layout_header.php';
                     data-nome="<?= e($pagador . ' · ' . formatDate($t['data_vencimento'])) ?>"></td>
                 <td><span class="icone-titulo" title="<?= e(tipoTituloLabel($t['tipo'])) ?>"><i class="bi <?= $iconesTipo[$t['tipo']] ?? 'bi-receipt' ?>"></i></span></td>
                 <td>
-                    <div class="d-flex align-items-center gap-2">
-                        <span class="nome text-truncate" style="max-width: 360px;" title="<?= e($pagador) ?>"><?= e($pagador) ?></span>
+                    <div class="d-flex align-items-center gap-2" style="max-width: 340px;">
+                        <span class="nome text-truncate" style="max-width: 250px;" title="<?= e($pagador) ?>"><?= e($pagador) ?></span>
                         <?php if ($classif && !in_array($classif[0], ['bom', 'sem_historico'], true)): ?><?= badgeClassificacao(...$classif) ?><?php endif; ?>
                     </div>
-                    <div class="sub text-truncate" style="max-width: 420px;">
+                    <div class="sub text-truncate" style="max-width: 330px;" title="<?= e(($t['emitente_documento'] ? documentoFormatado($t['emitente_documento']) . ' · ' : '') . 'cliente ' . ($t['cliente_nome'] ?? '-')) ?>">
                         <?= $t['emitente_documento'] ? e(documentoFormatado($t['emitente_documento'])) . ' · ' : '' ?>cliente <?= e($t['cliente_nome'] ?? '-') ?>
                     </div>
                 </td>
                 <td>
                     <?php // Nosso número em cima (é por ele que se procura no banco); embaixo o resto, sem cortar. ?>
                     <div class="text-nowrap"><?= $t['boleto_nosso_numero'] ? 'nosso nº ' . e($t['boleto_nosso_numero']) : e(tipoTituloLabel($t['tipo'])) ?><?php if ($temBoleto): ?> <i class="bi bi-upc-scan text-muted" title="Boleto no banco: <?= e(rotuloSituacaoBoleto($t['boleto_situacao'])) ?>"></i><?php endif; ?></div>
-                    <div class="sub" style="max-width: 300px;">
+                    <div class="sub" style="max-width: 250px;">
                         <?= e(implode(' · ', array_filter([
                             $t['boleto_nosso_numero'] ? tipoTituloLabel($t['tipo']) : null,
                             $t['numero_titulo'] && $t['numero_titulo'] !== $t['boleto_nosso_numero'] ? 'nº ' . $t['numero_titulo'] : null,
@@ -475,7 +477,8 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <?php // Só os 6 últimos dígitos (o número inteiro fica no "title"), para não alargar a coluna. ?>
                     <?php if ($t['boleto_deposito']): ?><div class="sub text-nowrap" title="Boleto de depósito nº <?= e($t['boleto_deposito']) ?>: baixa junto com os outros títulos dele quando o pagamento aparecer no extrato do Inter"><i class="bi bi-collection"></i> boleto de depósito nº <?= strlen($t['boleto_deposito']) > 6 ? '…' : '' ?><?= e(substr($t['boleto_deposito'], -6)) ?></div><?php endif; ?>
                 </td>
-                <td class="text-num"><?= formatDate($t['data_vencimento']) ?></td>
+                <?php // Vencimento curto (dd/mm/aa) para a tabela caber sem rolar de lado. ?>
+                <td class="text-num text-nowrap" title="Vencimento <?= formatDate($t['data_vencimento']) ?>"><?= date('d/m/y', strtotime($t['data_vencimento'])) ?></td>
                 <td class="text-end text-num">
                     <div class="valor"><?= formatMoney($t['valor']) ?></div>
                     <?php if ($t['status'] !== 'recebido' && $at['dias'] > 0 && $at['total'] > $t['valor']): ?><div class="sub valor-negativo" title="Com juros/multa até hoje"><?= formatMoney($at['total']) ?> hoje</div><?php endif; ?>

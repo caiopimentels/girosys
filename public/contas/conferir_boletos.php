@@ -92,9 +92,12 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
         </div>
     </form>
     <?php endif; ?>
+    <?php if (!contaLeExtrato($conta)): ?>
+    <p class="small text-muted mb-3">Esta conta não baixa cheques nem boletos de depósito pelo extrato (marque em <a href="/contas/inter.php?id=<?= (int) $id ?>">API do banco</a>).</p>
+    <?php else: ?>
     <form method="post" class="d-flex flex-wrap align-items-end gap-2 mb-3 p-3 rounded-3" style="background: var(--hover-bg);">
         <input type="hidden" name="acao" value="horario_cheques">
-        <div><label class="form-label mb-1">Baixar cheques pelo extrato todo dia às</label>
+        <div><label class="form-label mb-1">Ler o extrato (<?= e(implode(' e ', array_keys(array_filter(['cheques' => $conta['inter_cheques'], 'boletos de depósito' => $conta['inter_depositos']])))) ?>) todo dia às</label>
             <input type="time" name="cheques_horario" class="form-control form-control-sm" style="width: 130px;" value="<?= e(substr((string) $conta['cheques_horario'], 0, 5)) ?>"></div>
         <button class="btn btn-sm btn-outline-secondary">Salvar horário</button>
         <div class="small text-muted ms-2" style="max-width: 420px;">
@@ -103,6 +106,7 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
             Precisa da permissão "Consultar extrato e saldo" na integração do Inter. <a href="/receber/cheques_extrato.php">Ver cheques do extrato</a>
         </div>
     </form>
+    <?php endif; ?>
     <?php if (contaEmiteBoletos($conta)): ?>
     <form method="post" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').innerHTML = '<span class=&quot;spinner-border spinner-border-sm&quot;></span> Conferindo...';">
         <button class="btn btn-brand"><i class="bi bi-arrow-repeat"></i> Conferir tudo agora</button>

@@ -18,6 +18,19 @@ function contaEmiteBoletos(array $conta): bool
     return contaTemInter($conta) && (int) ($conta['inter_boletos'] ?? 1) === 1;
 }
 
+/** A conta lê o extrato do Inter (baixa de cheques e/ou de boletos de depósito)? */
+function contaLeExtrato(array $conta): bool
+{
+    return contaTemInter($conta) && ((int) ($conta['inter_cheques'] ?? 1) === 1 || (int) ($conta['inter_depositos'] ?? 1) === 1);
+}
+
+/** O que a integração faz na conta, para as telas: "boletos · cheques · boletos de depósito". */
+function funcoesContaInter(array $conta): string
+{
+    return implode(' · ', array_keys(array_filter(['boletos' => contaEmiteBoletos($conta), 'cheques' => (int) ($conta['inter_cheques'] ?? 1) === 1,
+        'boletos de depósito' => (int) ($conta['inter_depositos'] ?? 1) === 1]))) ?: 'nada marcado';
+}
+
 /** O que falta configurar para a conta emitir boleto (vazio = pronta). */
 function pendenciasInter(array $conta): array
 {
@@ -748,8 +761,8 @@ function testarApiInter(PDO $pdo, array $conta): array
     }
     $conta = contaBancaria($pdo, (int) $conta['id']);
 
-    if ($soExtrato) {
-        // 3. Leitura do extrato (só lê, não baixa nada).
+    // Leitura do extrato (cheques / boletos de depósito marcados): só lê, não baixa nada.
+    $testarExtrato = function () use ($pdo, $conta, &$passos) {
         try {
             if (!function_exists('interListarExtrato')) {
                 throw new RuntimeException('A integração bancária instalada não lê extrato: atualize a pasta integracao_bancaria no servidor (versão 1.8 ou mais nova).');
@@ -761,7 +774,13 @@ function testarApiInter(PDO $pdo, array $conta): array
             $cheques = count(array_filter($r['lancamentos'], 'lancamentoEhCheque'));
             $passos[] = ['Leitura do extrato', true, 'Permissão OK · ' . count($r['lancamentos']) . ' lançamento(s) nos últimos 7 dias (' . $cheques . ' de cheque).'];
         } catch (Throwable $e) {
-            $passos[] = ['Leitura do extrato', false, $e->getMessage()];
+            $passos[] = ['Leitura do extrato', false, $e->getMessage() . ' Se esta conta não vai baixar cheques nem boletos de depósito, desmarque essas opções.'];
+        }
+    };
+
+    if ($soExtrato) {
+        if (contaLeExtrato($conta)) {
+            $testarExtrato();
         }
         $passos[] = ['Boletos', null, 'Esta conta está marcada para não emitir boletos: o teste não pede a permissão de boletos nem confere o webhook.'];
         return $passos;
@@ -792,6 +811,9 @@ function testarApiInter(PDO $pdo, array $conta): array
     }
 
     $passos[] = ['Emissão (escrita)', null, 'Só dá para confirmar emitindo um boleto. Se der "403" ao emitir, falta a permissão de escrita (boleto-cobranca.write) na integração.'];
+    if (contaLeExtrato($conta)) {
+        $testarExtrato();
+    }
     return $passos;
 }
 

@@ -6,7 +6,7 @@ require_once __DIR__ . '/../../includes/bootstrap.php';
 exigirLogin();
 
 $pdo = getDB();
-$contasInter = array_values(array_filter($pdo->query("SELECT * FROM contas_bancarias WHERE integracao = 'inter' AND ativo = 1 ORDER BY nome")->fetchAll(), fn ($c) => !pendenciasInter($c)));
+$contasInter = array_values(array_filter($pdo->query("SELECT * FROM contas_bancarias WHERE integracao = 'inter' AND ativo = 1 ORDER BY nome")->fetchAll(), fn ($c) => contaLeExtrato($c) && !pendenciasInter($c)));
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exigirPermissaoAcao('baixar_receber', 'Seu perfil não pode dar baixa em títulos.');

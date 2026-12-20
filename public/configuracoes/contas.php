@@ -42,7 +42,8 @@ require __DIR__ . '/../../includes/abas_configuracoes.php';
                         <?php elseif ($falta): ?>
                             <span class="badge text-bg-warning">Inter · incompleta</span>
                         <?php else: ?>
-                            <span class="badge text-bg-success">Inter · <?= $c['inter_ambiente'] === 'sandbox' ? 'sandbox' : 'produção' ?><?= contaEmiteBoletos($c) ? '' : ' · só extrato' ?></span>
+                            <span class="badge text-bg-success">Inter · <?= $c['inter_ambiente'] === 'sandbox' ? 'sandbox' : 'produção' ?></span>
+                            <div class="small text-muted"><?= e(funcoesContaInter($c)) ?></div>
                         <?php endif; ?>
                         <?php if ($c['erros_semana']): ?><a href="/contas/auditoria.php?id=<?= (int) $c['id'] ?>&resultado=erro" class="small text-danger d-block"><?= (int) $c['erros_semana'] ?> erro(s) nos últimos 7 dias</a><?php endif; ?>
                     </td>

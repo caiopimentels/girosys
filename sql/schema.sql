@@ -666,3 +666,8 @@ ALTER TABLE extrato_cheques
 ALTER TABLE contas_receber
     ADD COLUMN boleto_deposito VARCHAR(40) NULL AFTER boleto_nosso_numero,
     ADD KEY idx_boleto_deposito (boleto_deposito);
+
+-- Funções da integração do Inter na conta: cheques e boletos de depósito pelo extrato.
+ALTER TABLE contas_bancarias
+    ADD COLUMN inter_cheques TINYINT(1) NOT NULL DEFAULT 1 AFTER inter_boletos,
+    ADD COLUMN inter_depositos TINYINT(1) NOT NULL DEFAULT 1 AFTER inter_cheques;
