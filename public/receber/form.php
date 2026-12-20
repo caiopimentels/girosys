@@ -24,6 +24,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($descricao === '') {
         $erros[] = 'Informe a descrição.';
     }
+    if ($erroConta = erroContaBoleto($pdo, $tipo, $contaId)) {
+        $erros[] = $erroConta;
+    }
     if (!$parcelas) {
         $erros[] = 'Informe o vencimento e o valor de pelo menos uma parcela.';
     }
@@ -79,7 +82,7 @@ require __DIR__ . '/../../includes/layout_header.php';
             <div class="col-md-4"><label class="form-label">Pagador</label><input type="text" name="pagador_nome" class="form-control" data-busca-pessoa="pagador" autocomplete="off-busca" value="<?= e($_POST['pagador_nome'] ?? '') ?>"></div>
             <div class="col-md-2"><label class="form-label">CPF/CNPJ <span class="text-muted small">(se novo)</span></label><input type="text" name="pagador_documento" class="form-control" inputmode="numeric" value="<?= e($_POST['pagador_documento'] ?? '') ?>"></div>
             <div class="col-md-4"><label class="form-label">Tipo</label><select name="tipo" class="form-select"><?php foreach (tiposTitulo() as $k => $v): ?><option value="<?= e($k) ?>" <?= ($_POST['tipo'] ?? 'boleto') === $k ? 'selected' : '' ?>><?= e($v) ?></option><?php endforeach; ?></select></div>
-            <div class="col-md-4"><label class="form-label">Cai na conta</label><select name="conta_destino_id" class="form-select"><?= opcoesContas($pdo, idOuNull($_POST['conta_destino_id'] ?? null), '— definir ao receber —') ?></select></div>
+            <div class="col-md-4"><label class="form-label">Cai na conta</label><select name="conta_destino_id" class="form-select" data-tipos-boleto="<?= e(json_encode(tiposComBoleto($pdo))) ?>"><?= opcoesContas($pdo, idOuNull($_POST['conta_destino_id'] ?? null), '— definir ao receber —') ?></select></div>
             <div class="col-md-4"><label class="form-label">Categoria</label><select name="categoria_id" class="form-select"><?= opcoesCategorias($pdo, 'receita', idOuNull($_POST['categoria_id'] ?? null)) ?></select></div>
         </div>
     </div>

@@ -105,7 +105,7 @@ function registrarAdiantamento(PDO $pdo, int $clienteId, string $data, float $va
 /**
  * Grava a operação. $dados:
  *   cliente_id, data_base, taxa, dias_compensacao, observacao,
- *   titulos[]: tipo, emitente_nome, emitente_documento, banco_titulo, numero_titulo, valor, vencimento, conta_destino_id, observacao
+ *   titulos[]: tipo, emitente_nome, emitente_documento, banco_titulo, agencia_titulo, numero_titulo, valor, vencimento, conta_destino_id, observacao
  *   adiantamentos[]: id, valor_usado, quitar_resto (o que sobrar do repasse é dado como quitado)
  *   pagamento_cliente ('pago' | 'agendado' | 'abater'), data_pagamento_cliente, conta_pagamento_id,
  *   valor_pago_cliente, resto_cliente ('desconto' | 'agendar'), vencimento_resto_cliente (pago a menor)
@@ -142,6 +142,9 @@ function salvarOperacao(PDO $pdo, array $dados): int
         }
         if (!array_key_exists($t['tipo'], tiposTitulo())) {
             $t['tipo'] = 'outro';
+        }
+        if ($erroConta = erroContaBoleto($pdo, $t['tipo'], $t['conta_destino_id'])) {
+            throw new InvalidArgumentException('Título ' . ($i + 1) . ': ' . $erroConta);
         }
         $titulos[] = $t;
     }
@@ -206,9 +209,9 @@ function salvarOperacao(PDO $pdo, array $dados): int
 
         $idsTitulos = [];
         $insTitulo = $pdo->prepare(
-            "INSERT INTO contas_receber (operacao_id, tipo, emitente_id, cliente_id, categoria_id, banco_titulo, numero_titulo, valor, data_vencimento,
+            "INSERT INTO contas_receber (operacao_id, tipo, emitente_id, cliente_id, categoria_id, banco_titulo, agencia_titulo, numero_titulo, valor, data_vencimento,
                                          dias, juros, valor_liquido, conta_destino_id, observacao)
-             VALUES (?, ?, ?, ?, (SELECT id FROM categorias WHERE nome = 'Desconto de títulos' LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, (SELECT id FROM categorias WHERE nome = 'Desconto de títulos' LIMIT 1), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         foreach ($calc['titulos'] as $t) {
             // Pagador em branco = cheque do próprio cliente: usa (ou cria) o
@@ -216,7 +219,7 @@ function salvarOperacao(PDO $pdo, array $dados): int
             $emitenteId = obterOuCriarPessoa($pdo, $t['emitente_nome'], $t['emitente_documento'], 'pagador')
                 ?? obterOuCriarPessoa($pdo, $cliente['nome'], (string) $cliente['documento'], 'pagador');
             $insTitulo->execute([
-                $operacaoId, $t['tipo'], $emitenteId, $clienteId, $t['banco_titulo'] ?: null, $t['numero_titulo'] ?: null,
+                $operacaoId, $t['tipo'], $emitenteId, $clienteId, $t['banco_titulo'] ?: null, ($t['agencia_titulo'] ?? '') ?: null, $t['numero_titulo'] ?: null,
                 $t['valor'], $t['vencimento'], $t['dias'], $t['juros'], $t['valor_liquido'], idOuNull($t['conta_destino_id']), $t['observacao'] ?: null,
             ]);
             $idsTitulos[] = (int) $pdo->lastInsertId();

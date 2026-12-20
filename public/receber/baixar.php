@@ -178,10 +178,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new InvalidArgumentException('Informe o valor.');
             }
             $tipo = array_key_exists(input('tipo'), tiposParaCampo($t['tipo'])) ? input('tipo') : $t['tipo'];
+            // Trava: boleto só em conta que emite boleto (vale só se mudou o tipo ou a conta; boleto já registrado fica onde está).
+            if (($tipo !== $t['tipo'] || idOuNull($_POST['conta_destino_id'] ?? null) !== idOuNull($t['conta_destino_id'])) && ($erroConta = erroContaBoleto($pdo, $tipo, $_POST['conta_destino_id'] ?? null))) {
+                throw new InvalidArgumentException($erroConta);
+            }
             $pagadorId = input('pagador_nome') !== '' ? obterOuCriarPessoa($pdo, input('pagador_nome'), input('pagador_documento'), 'pagador') : $t['emitente_id'];
             $pdo->prepare(
-                'UPDATE contas_receber SET tipo = ?, emitente_id = ?, valor = ?, data_vencimento = ?, conta_destino_id = ?, banco_titulo = ?, numero_titulo = ?, descricao = ?, observacao = ? WHERE id = ?'
-            )->execute([$tipo, $pagadorId, $valor, $venc, idOuNull($_POST['conta_destino_id'] ?? null), input('banco_titulo') ?: null,
+                'UPDATE contas_receber SET tipo = ?, emitente_id = ?, valor = ?, data_vencimento = ?, conta_destino_id = ?, banco_titulo = ?, agencia_titulo = ?, numero_titulo = ?, descricao = ?, observacao = ? WHERE id = ?'
+            )->execute([$tipo, $pagadorId, $valor, $venc, idOuNull($_POST['conta_destino_id'] ?? null), input('banco_titulo') ?: null, mb_substr(input('agencia_titulo'), 0, 10) ?: null,
                 input('numero_titulo') ?: null, input('descricao') ?: null, input('observacao') ?: null, $id]);
             if (!$t['boleto_codigo'] && array_key_exists('boleto_nosso_numero', $_POST)) {
                 $nossoNumero = apenasDigitos(input('boleto_nosso_numero')) ?: null;
@@ -342,7 +346,7 @@ function modoEdicaoTitulo(editar) {
         <div><span>Cai na conta</span><strong><?= e($t['conta_destino_nome'] ?? 'não definida') ?></strong></div>
         <div><span>Cliente</span><strong><?php if ($t['cliente_nome']): ?><a href="/pessoas/form.php?id=<?= (int) $t['cliente_id'] ?>" class="text-reset"><?= e($t['cliente_nome']) ?></a><?php else: ?>-<?php endif; ?></strong></div>
         <?php if ($t['boleto_nosso_numero']): ?><div><span>Nosso número</span><strong class="text-num"><?= e($t['boleto_nosso_numero']) ?></strong></div><?php endif; ?>
-        <?php if ($t['banco_titulo']): ?><div><span>Banco</span><strong><?= e($t['banco_titulo']) ?></strong></div><?php endif; ?>
+        <?php if ($t['banco_titulo'] || $t['agencia_titulo']): ?><div><span>Banco<?= $t['agencia_titulo'] ? ' / agência' : '' ?></span><strong><?= e(implode(' · ag ', array_filter([$t['banco_titulo'], $t['agencia_titulo']]))) ?></strong></div><?php endif; ?>
         <?php if ($t['descricao']): ?><div><span>Descrição</span><strong><?= e($t['descricao']) ?></strong></div><?php endif; ?>
         <?php if ($t['devolvido_em']): ?><div><span>Devolução</span><strong class="valor-negativo"><?= e($t['motivo_devolucao'] ?: formatDate($t['devolvido_em'])) ?></strong></div><?php endif; ?>
         <div><span>Lançado em</span><strong><?= formatDateTime($t['criado_em']) ?></strong></div>
@@ -376,7 +380,8 @@ function modoEdicaoTitulo(editar) {
     <?php endif; ?>
     <?php // Boleto pelo Banco Inter (com Pix): emitir, linha digitável, PDF, consultar, cancelar. ?>
     <?php $contasBoleto = contasInter($pdo); $temBoleto = $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true); ?>
-    <?php if ($temBoleto || ($contasBoleto && in_array($t['status'], ['pendente', 'devolvido'], true))): ?>
+    <?php // Cheque e outros tipos que não registram boleto: sem a parte de boleto (a não ser que já tenha um). ?>
+    <?php if ($temBoleto || ($contasBoleto && in_array($t['status'], ['pendente', 'devolvido'], true) && in_array($t['tipo'], tiposComBoleto($pdo), true))): ?>
     <div class="card mb-3"><div class="card-body">
         <div class="secao-titulo mb-2"><i class="bi bi-upc-scan"></i> Boleto
             <?php if ($t['boleto_codigo']): ?><span class="badge <?= $t['boleto_situacao'] === 'RECEBIDO' ? 'text-bg-success' : (in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true) ? 'text-bg-secondary' : 'text-bg-info') ?> ms-2"><?= e(rotuloSituacaoBoleto($t['boleto_situacao'])) ?></span><?php endif; ?>
@@ -450,7 +455,7 @@ function modoEdicaoTitulo(editar) {
                     <div class="col-md-3"><label class="form-label small">Tipo</label><select name="tipo" class="form-select"><?php foreach (tiposParaCampo($t['tipo']) as $k => $v): ?><option value="<?= $k ?>" <?= $t['tipo'] === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select></div>
                     <div class="col-md-3"><label class="form-label small">Valor (R$)</label><input type="text" name="valor" class="form-control" data-moeda inputmode="decimal" value="<?= formatDecimal($t['valor']) ?>"></div>
                     <div class="col-md-3"><label class="form-label small">Vencimento</label><input type="date" name="data_vencimento" class="form-control" value="<?= e($t['data_vencimento']) ?>"></div>
-                    <div class="col-md-3"><label class="form-label small">Cai na conta</label><select name="conta_destino_id" class="form-select"><?= opcoesContas($pdo, idOuNull($t['conta_destino_id']), '—') ?></select></div>
+                    <div class="col-md-3"><label class="form-label small">Cai na conta</label><select name="conta_destino_id" class="form-select" data-tipos-boleto="<?= e(json_encode(tiposComBoleto($pdo))) ?>"><?= opcoesContas($pdo, idOuNull($t['conta_destino_id']), '—') ?></select></div>
                     <?php if ($t['emitente_id']): ?>
                     <?php // O pagador não se troca aqui: é dele o título. Nome e CPF errados se corrigem no cadastro. ?>
                     <div class="col-12">
@@ -464,11 +469,14 @@ function modoEdicaoTitulo(editar) {
                     <div class="col-md-6"><label class="form-label small">Pagador <span class="text-muted">(título sem pagador)</span></label><input type="text" name="pagador_nome" class="form-control" data-busca-pessoa="pagador" autocomplete="off-busca" value=""></div>
                     <div class="col-md-6"><label class="form-label small">CPF/CNPJ do pagador <span class="text-muted">(se for novo)</span></label><input type="text" name="pagador_documento" class="form-control" inputmode="numeric" value=""></div>
                     <?php endif; ?>
-                    <div class="col-md-3"><label class="form-label small">Banco</label><input type="text" name="banco_titulo" class="form-control" value="<?= e($t['banco_titulo']) ?>"></div>
-                    <div class="col-md-3"><label class="form-label small">Nº / referência</label><input type="text" name="numero_titulo" class="form-control" value="<?= e($t['numero_titulo']) ?>"></div>
+                    <div class="col-md-2"><label class="form-label small">Banco</label><input type="text" name="banco_titulo" class="form-control" value="<?= e($t['banco_titulo']) ?>"></div>
+                    <div class="col-md-2"><label class="form-label small">Agência</label><input type="text" name="agencia_titulo" class="form-control" inputmode="numeric" maxlength="10" value="<?= e((string) $t['agencia_titulo']) ?>"></div>
+                    <div class="col-md-2"><label class="form-label small">Nº / referência</label><input type="text" name="numero_titulo" class="form-control" value="<?= e($t['numero_titulo']) ?>"></div>
+                    <?php if (in_array($t['tipo'], tiposComBoleto($pdo), true) || $t['boleto_nosso_numero']): ?>
                     <div class="col-md-6"><label class="form-label small">Nosso número do boleto <span class="text-muted">(o "identificador" do Inter)</span></label>
                         <input type="text" name="boleto_nosso_numero" class="form-control" inputmode="numeric" maxlength="30" value="<?= e($t['boleto_nosso_numero']) ?>" <?= $t['boleto_codigo'] ? 'readonly title="Veio do banco"' : '' ?>>
                         <div class="form-text">É por ele que a planilha de boletos do banco acha este título para dar a baixa.</div></div>
+                    <?php endif; ?>
                     <div class="col-12"><label class="form-label small">Descrição</label><input type="text" name="descricao" class="form-control" maxlength="200" value="<?= e($t['descricao']) ?>"></div>
                     <div class="col-12"><label class="form-label small">Observação</label><textarea name="observacao" class="form-control" rows="2"><?= e($t['observacao']) ?></textarea></div>
                     <?php if ($t['operacao_id'] && !$ehResidual): ?><div class="col-12 form-text">Mudando valor ou vencimento, os juros deste título e os totais da operação são recalculados.</div><?php endif; ?>

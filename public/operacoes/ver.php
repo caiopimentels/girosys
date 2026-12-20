@@ -206,7 +206,7 @@ if (isset($_GET['imprimir'])) {
             <tr>
                 <td><?= e($t['emitente_nome'] ?: $op['cliente_nome']) ?><?= $t['emitente_documento'] ? ' <span class="mut">' . e(documentoFormatado($t['emitente_documento'])) . '</span>' : '' ?></td>
                 <td><?= e(tipoTituloLabel($t['tipo'])) ?></td>
-                <td><?= e($t['banco_titulo']) ?></td>
+                <td><?= e(implode(' · ag ', array_filter([$t['banco_titulo'], $t['agencia_titulo']]))) ?></td>
                 <td><?= e($t['numero_titulo'] ?: $t['boleto_nosso_numero']) ?></td>
                 <td class="n"><?= formatDate($t['data_vencimento']) ?></td>
                 <td class="<?= $fimDeSemana($t['data_vencimento']) ? 'fds' : 'mut' ?>"><?= $diaSemana($t['data_vencimento']) ?></td>
@@ -379,7 +379,7 @@ $comBoleto = array_values(array_filter($titulos, fn ($t) => $t['boleto_codigo'] 
                         <?php if ($comBoleto): ?><td class="nao-imprimir"><?php if (in_array($t, $comBoleto, true)): ?><input type="checkbox" class="form-check-input boleto-marcado" value="<?= (int) $t['id'] ?>" data-nome="<?= e($t['emitente_nome'] . ' · ' . formatDate($t['data_vencimento'])) ?>"><?php endif; ?></td><?php endif; ?>
                         <td><?= tipoTituloLabel($t['tipo']) ?></td>
                         <td><?= e($t['emitente_nome']) ?><?= $t['emitente_documento'] ? '<div class="small text-muted">' . e(documentoFormatado($t['emitente_documento'])) . '</div>' : '' ?></td>
-                        <td><?= e(trim($t['banco_titulo'] . ' ' . $t['numero_titulo'])) ?: '-' ?></td>
+                        <td><?= e(trim($t['banco_titulo'] . ($t['agencia_titulo'] ? ' ag ' . $t['agencia_titulo'] : '') . ' ' . $t['numero_titulo'])) ?: '-' ?></td>
                         <td class="text-num"><?= formatDate($t['data_vencimento']) ?></td>
                         <td class="text-end text-num"><?= formatMoney($t['valor']) ?></td>
                         <td class="text-end"><?= (int) $t['dias'] ?></td>

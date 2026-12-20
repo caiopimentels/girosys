@@ -3,6 +3,7 @@
 //   juros = valor × taxa% / 30 × dias   (juros simples, mês de 30 dias)
 (function () {
     const { estado, contas, tipos } = window.OPERACAO;
+    const tiposBoleto = window.OPERACAO.tiposBoleto || [];
     const $ = (sel, el = document) => el.querySelector(sel);
     const tabelaTitulos = $('#tabela-titulos');
     const corpoAdiant = $('#corpo-adiantamentos');
@@ -39,6 +40,21 @@
 
     function opcoesConta(selecionada) {
         return '<option value="">—</option>' + contas.map((c) => `<option value="${c.id}" ${String(c.id) === String(selecionada) ? 'selected' : ''}>${escapar(c.nome)}</option>`).join('');
+    }
+
+    // Trava: título de tipo que registra boleto só cai em conta que emite boleto
+    // (as outras ficam desabilitadas; havendo uma só, ela já vem escolhida).
+    function travarContaBoleto(tb) {
+        const sel = campo(tb, 'conta_destino_id');
+        const deBoleto = contas.filter((c) => c.boleto);
+        const trava = tiposBoleto.includes(campo(tb, 'tipo').value) && deBoleto.length > 0;
+        [...sel.options].forEach((o) => {
+            const c = contas.find((x) => String(x.id) === o.value);
+            if (!c) return;
+            o.disabled = trava && !c.boleto;
+            o.textContent = c.nome + (o.disabled ? ' (não emite boleto)' : '');
+        });
+        if (trava && (!sel.value || sel.selectedOptions[0]?.disabled)) sel.value = deBoleto.length === 1 ? String(deBoleto[0].id) : '';
     }
 
     // ---------------- Títulos ----------------
@@ -81,13 +97,15 @@
                             <input type="text" class="form-control" name="titulos[${i}][emitente_nome]" data-campo="emitente_nome" data-busca-pessoa="pagador" autocomplete="off-busca" placeholder="em branco = cheque do próprio cliente" value="${escapar(t.emitente_nome)}">
                             <div class="emitente-info"></div></div>
                         <div class="col-md-4"><label class="form-label small mb-1">CPF/CNPJ</label><input type="text" class="form-control" name="titulos[${i}][emitente_documento]" data-campo="emitente_documento" inputmode="numeric" autocomplete="off-busca" value="${escapar(t.emitente_documento)}"></div>
-                        <div class="col-md-4"><label class="form-label small mb-1">Banco do cheque</label><input type="text" class="form-control" name="titulos[${i}][banco_titulo]" data-campo="banco_titulo" value="${escapar(t.banco_titulo)}"></div>
+                        <div class="col-md-2"><label class="form-label small mb-1">Banco</label><input type="text" class="form-control" name="titulos[${i}][banco_titulo]" data-campo="banco_titulo" placeholder="ex.: 756" value="${escapar(t.banco_titulo)}"></div>
+                        <div class="col-md-2"><label class="form-label small mb-1">Agência</label><input type="text" class="form-control" name="titulos[${i}][agencia_titulo]" data-campo="agencia_titulo" inputmode="numeric" maxlength="10" value="${escapar(t.agencia_titulo)}"></div>
                         <div class="col-md-8"><label class="form-label small mb-1">Cai na conta</label><select class="form-select" name="titulos[${i}][conta_destino_id]" data-campo="conta_destino_id">${opcoesConta(conta)}</select></div>
                         <div class="col-12"><input type="text" class="form-control" name="titulos[${i}][observacao]" data-campo="observacao" placeholder="Observação (opcional)" value="${escapar(t.observacao)}"></div>
                     </div>
             </div>`;
         if (depoisDe) depoisDe.after(tb); else tabelaTitulos.appendChild(tb);
         if (t.emitente_nome) consultarEmitente(tb);
+        travarContaBoleto(tb);
         atualizarResumoTitulo(tb);
         recalcular();
         return tb;
@@ -140,6 +158,7 @@
     tabelaTitulos.addEventListener('change', (ev) => {
         const tb = ev.target.closest('div.titulo');
         if (tb && ev.target.matches('[data-campo="emitente_nome"], [data-campo="emitente_documento"]')) consultarEmitente(tb);
+        if (tb && ev.target.matches('[data-campo="tipo"], [data-campo="conta_destino_id"]')) travarContaBoleto(tb);
         if (tb) atualizarResumoTitulo(tb);
         recalcular();
     });
@@ -512,7 +531,7 @@
     tabelaTitulos.addEventListener('change', (ev) => { if (ev.target.classList.contains('titulo-sel')) atualizarLote(); });
     $('#selecionar-titulos').addEventListener('change', (ev) => { titulos().forEach((tb) => ($('.titulo-sel', tb).checked = ev.target.checked)); atualizarLote(); });
     function aplicarLote(fn) {
-        selecionados().forEach((tb) => { fn(tb); atualizarResumoTitulo(tb); });
+        selecionados().forEach((tb) => { fn(tb); travarContaBoleto(tb); atualizarResumoTitulo(tb); });
         recalcular();
     }
     $('#lote-aplicar-pagador').addEventListener('click', () => {
@@ -667,7 +686,7 @@
         const pagador = parcPagador.value.trim();
         const doMesmo = titulos().find((tb) => Moeda.ler(campo(tb, 'valor').value) > 0 && campo(tb, 'emitente_nome').value.trim().toLowerCase() === pagador.toLowerCase());
         const copiar = { emitente_nome: pagador, emitente_documento: parcDocumento.value.trim() || (doMesmo ? campo(doMesmo, 'emitente_documento').value : ''),
-            banco_titulo: doMesmo ? campo(doMesmo, 'banco_titulo').value : '' };
+            banco_titulo: doMesmo ? campo(doMesmo, 'banco_titulo').value : '', agencia_titulo: doMesmo ? campo(doMesmo, 'agencia_titulo').value : '' };
         if (doMesmo) copiar.conta_destino_id = campo(doMesmo, 'conta_destino_id').value;
         const substituir = $('#parc-substituir').checked;
         titulos().forEach((tb) => { if (substituir || !(Moeda.ler(campo(tb, 'valor').value) > 0)) tb.remove(); });

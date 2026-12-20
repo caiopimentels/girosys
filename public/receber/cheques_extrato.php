@@ -197,7 +197,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <tr>
                         <td><input type="<?= $deposito ? 'checkbox' : 'radio' ?>" class="form-check-input" name="titulos[]" value="<?= (int) $t['id'] ?>" data-valor="<?= e((string) ($deposito ? $t['valor'] : $t['valor_recebido'])) ?>"></td>
                         <td><a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['id'] ?>')">#<?= (int) $t['id'] ?></a> <?= $t['numero_titulo'] ? 'nº ' . e($t['numero_titulo']) : '' ?><?= $t['status'] === 'devolvido' ? ' <span class="badge text-bg-warning">reapresentado</span>' : '' ?></td>
-                        <td><?= e($t['banco_titulo'] ?: '-') ?> <?= $selo($t) ?></td>
+                        <td><?= e(implode(' · ag ', array_filter([$t['banco_titulo'], $t['agencia_titulo']])) ?: '-') ?> <?= $selo($t) ?></td>
                         <td><?= e($t['emitente_nome'] ?? '-') ?></td>
                         <td><?= e($t['cliente_nome'] ?? '-') ?></td>
                         <td class="text-num"><?= formatDate($deposito ? $t['data_vencimento'] : $t['data_recebimento']) ?></td>
@@ -215,7 +215,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <tr>
                         <td style="width: 32px;"><input type="radio" class="form-check-input" name="ja_recebido" value="<?= (int) $t['id'] ?>"></td>
                         <td><a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['id'] ?>')">#<?= (int) $t['id'] ?></a> <?= $t['numero_titulo'] ? 'nº ' . e($t['numero_titulo']) : '' ?></td>
-                        <td><?= e($t['banco_titulo'] ?: '-') ?> <?= $selo($t) ?></td>
+                        <td><?= e(implode(' · ag ', array_filter([$t['banco_titulo'], $t['agencia_titulo']])) ?: '-') ?> <?= $selo($t) ?></td>
                         <td><?= e($t['emitente_nome'] ?? '-') ?></td>
                         <td><?= e($t['cliente_nome'] ?? '-') ?></td>
                         <td class="text-num">recebido em <?= formatDate($t['data_recebimento']) ?></td>

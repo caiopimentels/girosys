@@ -18,6 +18,27 @@ function contaEmiteBoletos(array $conta): bool
     return contaTemInter($conta) && (int) ($conta['inter_boletos'] ?? 1) === 1;
 }
 
+/** Ids => nomes das contas que emitem boleto agora (integração pronta e "Emitir e baixar boletos" marcado). */
+function contasQueEmitemBoleto(PDO $pdo): array
+{
+    static $cache = null;
+    return $cache ??= array_column(contasInter($pdo), 'nome', 'id');
+}
+
+/**
+ * Trava: título de tipo que registra boleto só pode cair numa conta que
+ * emite boletos (havendo alguma). Sem conta definida, passa. null = ok.
+ */
+function erroContaBoleto(PDO $pdo, string $tipo, $contaId): ?string
+{
+    $contaId = idOuNull($contaId);
+    $boleto = contasQueEmitemBoleto($pdo);
+    if (!$contaId || !$boleto || isset($boleto[$contaId]) || !in_array($tipo, tiposComBoleto($pdo), true)) {
+        return null;
+    }
+    return 'Título do tipo ' . tipoTituloLabel($tipo) . ' só pode cair numa conta que emite boletos: ' . implode(', ', $boleto) . '.';
+}
+
 /** A conta lê o extrato do Inter (baixa de cheques e/ou de boletos de depósito)? */
 function contaLeExtrato(array $conta): bool
 {
@@ -490,6 +511,7 @@ function conferenciaAutomaticaBoletos(PDO $pdo, bool $agora = false): array
         } catch (Throwable $e) {
             $resumo = 'Não conferiu: ' . $e->getMessage();
         }
+        interContextoTitulo(null, true); // o que vier depois (outra conta, o extrato) não é deste título
         $pdo->prepare('UPDATE contas_bancarias SET conferencia_ultima_resumo = ? WHERE id = ?')->execute([mb_substr($resumo, 0, 255), $conta['id']]);
         registrarAtividadeUsuario(null, 'Sistema', 'boletos', 'conferencia', 'Conferência ' . ($agora ? '' : 'diária ') . 'dos boletos do ' . $conta['nome'] . ': ' . $resumo);
         $feitas[$conta['nome']] = $resumo;
@@ -719,6 +741,7 @@ function ligarPeloNossoNumeroInter(PDO $pdo, array $conta, array $cobrancas): ar
 function testarApiInter(PDO $pdo, array $conta): array
 {
     $passos = [];
+    interContextoTitulo(null, true); // o teste não é de nenhum título
     if ($falta = pendenciasInter($conta)) {
         return [['Configuração', false, 'Falta: ' . implode(', ', $falta) . '.']];
     }
@@ -875,9 +898,11 @@ function registrarBoletosLote(PDO $pdo, array $ids, ?int $contaId = null): array
             $pulados[] = $rotulo . ': ' . $motivo;
             continue;
         }
-        $conta = $contaId ? $contas[$contaId] : ($contas[(int) $t['conta_destino_id']] ?? (count($contas) === 1 ? reset($contas) : null));
+        // Conta: a escolhida; senão a do título; título sem conta e uma só conta de boleto: ela.
+        // Título numa conta que não emite boleto não vai sozinho para outra (escolha a conta no registro).
+        $conta = $contaId ? $contas[$contaId] : ($contas[(int) $t['conta_destino_id']] ?? (!$t['conta_destino_id'] && count($contas) === 1 ? reset($contas) : null));
         if (!$conta) {
-            $falhas[] = $rotulo . ': escolha em qual conta do Inter registrar';
+            $falhas[] = $rotulo . ($t['conta_destino_id'] ? ': a conta do título não emite boleto — escolha a conta do Inter no registro ou mude a conta do título' : ': escolha em qual conta do Inter registrar');
             continue;
         }
         try {

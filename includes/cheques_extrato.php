@@ -64,12 +64,17 @@ function dadosChequeLancamento(array $l): array
 }
 
 /**
- * O banco/agência cadastrados no cheque ("Banco do cheque", texto livre: "756",
- * "Sicoob 3144", "756 / 3144"...) batem com os do extrato? null = sem dado para comparar.
+ * O banco e a agência cadastrados no cheque batem com os do extrato? null = sem
+ * dado para comparar. Banco: código ou nome ("756", "Sicoob"); agência no campo
+ * próprio (ou, nos cheques antigos, junto do banco: "Sicoob 3144").
  */
 function bancoChequeBate(array $t, array $c): ?bool
 {
-    $cadastro = textoSemAcento((string) ($t['banco_titulo'] ?? ''));
+    $agCadastro = ltrim(preg_replace('/\D/', '', (string) ($t['agencia_titulo'] ?? '')), '0');
+    if ($agCadastro !== '' && $c['agencia'] !== '' && $agCadastro !== $c['agencia']) {
+        return false; // agência diferente: não é este cheque
+    }
+    $cadastro = textoSemAcento(trim(($t['banco_titulo'] ?? '') . ' ' . ($t['agencia_titulo'] ?? '')));
     if (trim($cadastro) === '' || ($c['banco'] === '' && $c['agencia'] === '' && $c['nome'] === '')) {
         return null;
     }
@@ -295,6 +300,8 @@ function lerChequesExtrato(PDO $pdo, array $conta, string $de, string $ate): str
     if (!function_exists('interListarExtrato')) {
         throw new RuntimeException('A integração bancária instalada não lê extrato: atualize a pasta integracao_bancaria no servidor (versão 1.8 ou mais nova).');
     }
+    // A leitura do extrato não é de nenhum título: sem isso a auditoria herdava o último boleto consultado.
+    interContextoTitulo(null, true);
     $r = interListarExtrato(contaParaIntegracao($conta), $de, $ate, contextoInter($pdo, $conta, 'extrato'));
     if (!$r['ok']) {
         throw new RuntimeException($r['mensagem'] ?: 'O Inter recusou o extrato.');

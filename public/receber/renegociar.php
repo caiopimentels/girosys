@@ -235,7 +235,7 @@ require __DIR__ . '/../../includes/layout_header.php';
             <div class="col-md-3"><label class="form-label">Tipo dos novos títulos</label>
                 <select name="tipo" class="form-select"><?php foreach (tiposParaCampo('boleto') as $k => $v): ?><option value="<?= e($k) ?>" <?= ($_POST['tipo'] ?? 'boleto') === $k ? 'selected' : '' ?>><?= e($v) ?></option><?php endforeach; ?></select></div>
             <div class="col-md-3"><label class="form-label">Cai na conta</label>
-                <select name="conta_destino_id" class="form-select"><?php foreach ($contas as $c): ?><option value="<?= (int) $c['id'] ?>" <?= (int) ($_POST['conta_destino_id'] ?? $titulos[0]['conta_destino_id']) === (int) $c['id'] ? 'selected' : '' ?>><?= e($c['nome']) ?></option><?php endforeach; ?></select></div>
+                <select name="conta_destino_id" class="form-select" data-tipos-boleto="<?= e(json_encode(tiposComBoleto($pdo))) ?>"><?php foreach ($contas as $c): ?><option value="<?= (int) $c['id'] ?>" data-boleto="<?= isset(contasQueEmitemBoleto($pdo)[$c['id']]) ? 1 : 0 ?>" <?= (int) ($_POST['conta_destino_id'] ?? $titulos[0]['conta_destino_id']) === (int) $c['id'] ? 'selected' : '' ?>><?= e($c['nome']) ?></option><?php endforeach; ?></select></div>
             <div class="col-md-6"><label class="form-label">Descrição</label><input type="text" name="descricao" class="form-control" maxlength="150" placeholder="Em branco: Renegociação #nº" value="<?= e($_POST['descricao'] ?? '') ?>"></div>
             <div class="col-12"><label class="form-label">Observação</label><textarea name="observacao" class="form-control" rows="2" placeholder="Ex.: combinado por WhatsApp em ..."><?= e($_POST['observacao'] ?? '') ?></textarea></div>
         </div>

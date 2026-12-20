@@ -70,6 +70,9 @@ function renegociarTitulos(PDO $pdo, array $ids, array $dados): array
     if (!$parcelas) {
         throw new InvalidArgumentException('Informe as novas parcelas (vencimento e valor).');
     }
+    if ($erroConta = erroContaBoleto($pdo, (string) ($dados['tipo'] ?? ''), $dados['conta_destino_id'] ?? null)) {
+        throw new InvalidArgumentException($erroConta);
+    }
     foreach ($parcelas as $n => $p) {
         if (!$p['vencimento'] || $p['valor'] <= 0) {
             throw new InvalidArgumentException('Nova parcela ' . ($n + 1) . ': informe vencimento e valor.');

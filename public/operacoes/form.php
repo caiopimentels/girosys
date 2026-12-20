@@ -69,6 +69,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'emitente_nome' => trim((string) ($t['emitente_nome'] ?? '')),
             'emitente_documento' => trim((string) ($t['emitente_documento'] ?? '')),
             'banco_titulo' => trim((string) ($t['banco_titulo'] ?? '')),
+            'agencia_titulo' => mb_substr(trim((string) ($t['agencia_titulo'] ?? '')), 0, 10),
             'numero_titulo' => trim((string) ($t['numero_titulo'] ?? '')),
             'valor' => paraDecimal($t['valor'] ?? ''),
             'vencimento' => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($t['vencimento'] ?? '')) ? $t['vencimento'] : '',
@@ -192,7 +193,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$contasJs = array_map(fn ($c) => ['id' => (int) $c['id'], 'nome' => $c['nome']], $pdo->query('SELECT id, nome FROM contas_bancarias WHERE ativo = 1 ORDER BY nome')->fetchAll());
+$contasJs = array_map(fn ($c) => ['id' => (int) $c['id'], 'nome' => $c['nome'], 'boleto' => isset(contasQueEmitemBoleto($pdo)[$c['id']])], $pdo->query('SELECT id, nome FROM contas_bancarias WHERE ativo = 1 ORDER BY nome')->fetchAll());
 
 $pageTitle = $rascunhoId ? 'Orçamento #' . $rascunhoId . ($estado['cliente_nome'] ? ' · ' . $estado['cliente_nome'] : '') : 'Nova operação de desconto';
 if ($rascunhoId) {
@@ -484,6 +485,7 @@ window.OPERACAO = <?= json_encode([
     'estado' => $estado,
     'contas' => $contasJs,
     'tipos' => tiposTitulo(),
+    'tiposBoleto' => tiposComBoleto($pdo), // trava: estes tipos só caem em conta que emite boleto
 ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) ?>;
 </script>
 <script src="<?= e(assetUrl('/assets/js/operacao.js')) ?>" defer></script>

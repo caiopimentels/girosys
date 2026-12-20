@@ -671,3 +671,7 @@ ALTER TABLE contas_receber
 ALTER TABLE contas_bancarias
     ADD COLUMN inter_cheques TINYINT(1) NOT NULL DEFAULT 1 AFTER inter_boletos,
     ADD COLUMN inter_depositos TINYINT(1) NOT NULL DEFAULT 1 AFTER inter_cheques;
+
+-- Agência do cheque (conferida com o extrato do Inter).
+ALTER TABLE contas_receber
+    ADD COLUMN agencia_titulo VARCHAR(10) NULL AFTER banco_titulo;

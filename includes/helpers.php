@@ -252,8 +252,10 @@ function somarMeses(string $data, int $meses): string
 function opcoesContas(PDO $pdo, ?int $selecionada = null, string $vazio = ''): string
 {
     $html = $vazio !== '' ? '<option value="">' . e($vazio) . '</option>' : '';
+    // data-boleto: a conta emite boleto (a trava de conta-boleto.js usa nos títulos de tipo que registra boleto).
+    $boleto = function_exists('contasQueEmitemBoleto') ? contasQueEmitemBoleto($pdo) : [];
     foreach ($pdo->query('SELECT id, nome FROM contas_bancarias WHERE ativo = 1 ORDER BY nome')->fetchAll() as $c) {
-        $html .= '<option value="' . (int) $c['id'] . '"' . ((int) $c['id'] === $selecionada ? ' selected' : '') . '>' . e($c['nome']) . '</option>';
+        $html .= '<option value="' . (int) $c['id'] . '" data-boleto="' . (isset($boleto[$c['id']]) ? 1 : 0) . '"' . ((int) $c['id'] === $selecionada ? ' selected' : '') . '>' . e($c['nome']) . '</option>';
     }
     return $html;
 }
