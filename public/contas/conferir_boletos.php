@@ -32,7 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'horario
     redirect('/contas/conferir_boletos.php?id=' . $id);
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pronta) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pronta && contaEmiteBoletos($conta)) {
     $tituloId = (int) ($_POST['titulo'] ?? 0);
     @set_time_limit(300);
     try {
@@ -74,6 +74,9 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
 <?php else: ?>
 <div class="secao" style="max-width: 900px;">
     <div class="secao-titulo"><i class="bi bi-arrow-repeat"></i> Conferência</div>
+    <?php if (!contaEmiteBoletos($conta)): ?>
+    <p class="small text-muted mb-2">Esta conta está como <strong>só extrato</strong> (não emite boletos): aqui fica só a baixa dos cheques. Para mudar, veja <a href="/contas/inter.php?id=<?= (int) $id ?>">API do banco</a>.</p>
+    <?php else: ?>
     <p class="small text-muted mb-2">
         Pergunta ao Inter a situação de todos os boletos, dá a baixa nos pagos e liga os boletos cujo nosso número já está no título,
         para nada ficar sem baixar se um aviso do webhook não chegar.
@@ -88,6 +91,7 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
             <?= $conta['conferencia_ultima_em'] ? ' Última: ' . formatDateTime($conta['conferencia_ultima_em']) . ' · ' . e((string) $conta['conferencia_ultima_resumo']) : ' Ainda não rodou. Confira se o cron está ligado no servidor.' ?>
         </div>
     </form>
+    <?php endif; ?>
     <form method="post" class="d-flex flex-wrap align-items-end gap-2 mb-3 p-3 rounded-3" style="background: var(--hover-bg);">
         <input type="hidden" name="acao" value="horario_cheques">
         <div><label class="form-label mb-1">Baixar cheques pelo extrato todo dia às</label>
@@ -99,10 +103,12 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
             Precisa da permissão "Consultar extrato e saldo" na integração do Inter. <a href="/receber/cheques_extrato.php">Ver cheques do extrato</a>
         </div>
     </form>
+    <?php if (contaEmiteBoletos($conta)): ?>
     <form method="post" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').innerHTML = '<span class=&quot;spinner-border spinner-border-sm&quot;></span> Conferindo...';">
         <button class="btn btn-brand"><i class="bi bi-arrow-repeat"></i> Conferir tudo agora</button>
         <a href="/contas/vincular_boletos.php?id=<?= (int) $id ?>" class="btn btn-outline-secondary ms-2"><i class="bi bi-link-45deg"></i> Vincular boletos emitidos fora do sistema</a>
     </form>
+    <?php endif; ?>
 </div>
 <?php endif; ?>
 

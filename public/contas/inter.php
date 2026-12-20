@@ -18,15 +18,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($acao === 'salvar') {
             $ativa = isset($_POST['ativa']);
             $segredo = input('client_secret');
-            $antes = ['integracao' => $conta['integracao'], 'inter_ambiente' => $conta['inter_ambiente'], 'inter_client_id' => $conta['inter_client_id'], 'inter_conta_corrente' => $conta['inter_conta_corrente'], 'inter_boleto_automatico' => $conta['inter_boleto_automatico'] ? 'sim' : 'não', 'inter_dias_expiracao' => (int) $conta['inter_dias_expiracao']];
+            $antes = ['integracao' => $conta['integracao'], 'inter_ambiente' => $conta['inter_ambiente'], 'inter_client_id' => $conta['inter_client_id'], 'inter_conta_corrente' => $conta['inter_conta_corrente'], 'inter_boletos' => $conta['inter_boletos'] ? 'sim' : 'não (só extrato)', 'inter_boleto_automatico' => $conta['inter_boleto_automatico'] ? 'sim' : 'não', 'inter_dias_expiracao' => (int) $conta['inter_dias_expiracao']];
+            $boletos = input('uso') !== 'extrato';
             $diasExpiracao = max(0, min(60, (int) ($_POST['dias_expiracao'] ?? 60)));
-            $pdo->prepare('UPDATE contas_bancarias SET integracao = ?, inter_ambiente = ?, inter_client_id = ?, inter_conta_corrente = ?, inter_boleto_automatico = ?, inter_dias_expiracao = ?, inter_token = NULL, inter_token_extrato = NULL' . ($segredo !== '' ? ', inter_client_secret = ?' : '') . ' WHERE id = ?')
-                ->execute(array_merge([$ativa ? 'inter' : 'nenhuma', input('ambiente') === 'sandbox' ? 'sandbox' : 'producao', input('client_id') ?: null, input('conta_corrente') ?: null, isset($_POST['boleto_automatico']) ? 1 : 0, $diasExpiracao],
+            $pdo->prepare('UPDATE contas_bancarias SET integracao = ?, inter_ambiente = ?, inter_client_id = ?, inter_conta_corrente = ?, inter_boletos = ?, inter_boleto_automatico = ?, inter_dias_expiracao = ?, inter_token = NULL, inter_token_extrato = NULL' . ($segredo !== '' ? ', inter_client_secret = ?' : '') . ' WHERE id = ?')
+                ->execute(array_merge([$ativa ? 'inter' : 'nenhuma', input('ambiente') === 'sandbox' ? 'sandbox' : 'producao', input('client_id') ?: null, input('conta_corrente') ?: null, $boletos ? 1 : 0, $boletos && isset($_POST['boleto_automatico']) ? 1 : 0, $diasExpiracao],
                     $segredo !== '' ? [criptografar($segredo)] : [], [$id]));
             salvarCertificadoInter($pdo, $id, $_FILES['certificado'] ?? [], $_FILES['chave'] ?? []);
-            $depois = ['integracao' => $ativa ? 'inter' : 'nenhuma', 'inter_ambiente' => input('ambiente') === 'sandbox' ? 'sandbox' : 'producao', 'inter_client_id' => input('client_id'), 'inter_conta_corrente' => input('conta_corrente'), 'inter_boleto_automatico' => isset($_POST['boleto_automatico']) ? 'sim' : 'não', 'inter_dias_expiracao' => $diasExpiracao];
+            $depois = ['integracao' => $ativa ? 'inter' : 'nenhuma', 'inter_ambiente' => input('ambiente') === 'sandbox' ? 'sandbox' : 'producao', 'inter_client_id' => input('client_id'), 'inter_conta_corrente' => input('conta_corrente'), 'inter_boletos' => $boletos ? 'sim' : 'não (só extrato)', 'inter_boleto_automatico' => $boletos && isset($_POST['boleto_automatico']) ? 'sim' : 'não', 'inter_dias_expiracao' => $diasExpiracao];
             $enviados = array_filter(['client secret' => $segredo !== '', 'certificado' => ($_FILES['certificado']['error'] ?? 4) === UPLOAD_ERR_OK, 'chave' => ($_FILES['chave']['error'] ?? 4) === UPLOAD_ERR_OK]);
-            registrarAtividade('contas_bancarias', 'integracao', 'API do Inter da conta ' . $conta['nome'] . ': ' . descreverAlteracoes($antes, $depois, ['integracao' => 'Integração', 'inter_ambiente' => 'Ambiente', 'inter_client_id' => 'Client ID', 'inter_conta_corrente' => 'Conta corrente', 'inter_boleto_automatico' => 'Boleto automático nas operações', 'inter_dias_expiracao' => 'Dias para expirar o boleto'])
+            registrarAtividade('contas_bancarias', 'integracao', 'API do Inter da conta ' . $conta['nome'] . ': ' . descreverAlteracoes($antes, $depois, ['integracao' => 'Integração', 'inter_ambiente' => 'Ambiente', 'inter_client_id' => 'Client ID', 'inter_conta_corrente' => 'Conta corrente', 'inter_boletos' => 'Emite boletos', 'inter_boleto_automatico' => 'Boleto automático nas operações', 'inter_dias_expiracao' => 'Dias para expirar o boleto'])
                 . ($enviados ? ' · novo(s): ' . implode(', ', array_keys($enviados)) : ''));
             flash('success', 'Integração salva.' . (($falta = pendenciasInter(contaBancaria($pdo, $id))) ? ' Ainda falta: ' . implode(', ', $falta) . '.' : ' Agora teste a conexão.'));
         } elseif ($acao === 'testar') {
@@ -64,9 +65,11 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
 <div style="max-width: 900px;">
     <div class="alert <?= contaTemInter($conta) && !$falta ? 'alert-success' : 'alert-light border' ?> small">
         <?php if (!contaTemInter($conta)): ?>
-            Integração desligada. Para emitir boleto (com Pix) por esta conta, ative e preencha os dados abaixo.
+            Integração desligada. Para emitir boleto (com Pix) ou ler o extrato dos cheques por esta conta, ative e preencha os dados abaixo.
         <?php elseif ($falta): ?>
-            Falta para emitir boleto: <strong><?= e(implode(', ', $falta)) ?></strong>.
+            Falta configurar: <strong><?= e(implode(', ', $falta)) ?></strong>.
+        <?php elseif (!contaEmiteBoletos($conta)): ?>
+            <i class="bi bi-check-circle"></i> Integração só para o <strong>extrato</strong> (baixa dos cheques) · não emite boletos. Teste a conexão abaixo.
         <?php else: ?>
             <i class="bi bi-check-circle"></i> Pronta para emitir boletos (<?= $conta['inter_ambiente'] === 'sandbox' ? 'sandbox — teste' : 'produção' ?>).
             <?= $conta['webhook_registrado_em'] ? 'Webhook registrado em ' . formatDateTime($conta['webhook_registrado_em']) . '.' : 'Falta <a href="/contas/webhook.php?id=' . (int) $id . '">registrar o webhook</a> para a baixa automática.' ?>
@@ -77,14 +80,19 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
         <input type="hidden" name="acao" value="salvar">
         <div class="secao">
             <div class="secao-titulo"><i class="bi bi-key"></i> Credenciais</div>
-            <p class="small text-muted">No Internet Banking do Inter: <strong>Soluções para sua empresa › Nova integração</strong>, marque a API de <strong>Cobrança (boleto com Pix)</strong> com permissão de leitura e escrita, e baixe a chave (.key) e o certificado (.crt).</p>
+            <p class="small text-muted">No Internet Banking do Inter: <strong>Integrar › Nova integração</strong>. Para boletos, marque a API de <strong>Cobrança (boleto com Pix)</strong> com leitura e escrita; para os cheques, <strong>Consultar extrato e saldo</strong>. Baixe a chave (.key) e o certificado (.crt).</p>
             <div class="row g-3">
-                <div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" name="ativa" <?= contaTemInter($conta) ? 'checked' : '' ?>> Emitir boletos pelo Banco Inter nesta conta</label>
+                <div class="col-12"><label class="form-check"><input type="checkbox" class="form-check-input" name="ativa" <?= contaTemInter($conta) ? 'checked' : '' ?>> Ligar a integração com o Banco Inter nesta conta</label>
+                    <div class="d-flex flex-wrap gap-3 mt-1 ms-4">
+                        <label class="form-check"><input type="radio" class="form-check-input" name="uso" value="boletos" <?= $conta['inter_boletos'] ? 'checked' : '' ?>> Emite boletos <span class="text-muted">(e lê o extrato dos cheques, se tiver a permissão)</span></label>
+                        <label class="form-check"><input type="radio" class="form-check-input" name="uso" value="extrato" <?= $conta['inter_boletos'] ? '' : 'checked' ?>> <strong>Só extrato</strong> <span class="text-muted">(baixa dos cheques, não emite boleto)</span></label>
+                    </div>
+                    <div class="so-boleto">
                     <label class="form-check mt-1"><input type="checkbox" class="form-check-input" name="boleto_automatico" <?= $conta['inter_boleto_automatico'] ? 'checked' : '' ?>> Ao gravar uma operação, <strong>registrar sozinho os boletos</strong> dos títulos que caem nesta conta
-                        <span class="form-text d-block mt-0">Só tipos que registram boleto (Cadastros › Tipos de recebimento) e com o cadastro do pagador completo. Dá para desmarcar na hora, na tela da operação.</span></label></div>
-                <div class="col-md-4"><label class="form-label">Expiração do boleto</label>
+                        <span class="form-text d-block mt-0">Só tipos que registram boleto (Cadastros › Tipos de recebimento) e com o cadastro do pagador completo. Dá para desmarcar na hora, na tela da operação.</span></label></div></div>
+                <div class="col-md-4 so-boleto"><label class="form-label">Expiração do boleto</label>
                     <div class="input-group"><input type="number" name="dias_expiracao" class="form-control" min="0" max="60" required value="<?= (int) $conta['inter_dias_expiracao'] ?>"><span class="input-group-text">dias após o vencimento</span></div></div>
-                <div class="col-md-8 align-self-end"><div class="form-text">Até quando o boleto ainda pode ser pago depois de vencido (de 0 a 60). Passado isso, o Inter dá baixa sozinho e ele aparece como <strong>expirado</strong> — aí use <strong>Prorrogar</strong> no título para gerar outro. Vale para os boletos emitidos daqui para frente.</div></div>
+                <div class="col-md-8 align-self-end so-boleto"><div class="form-text">Até quando o boleto ainda pode ser pago depois de vencido (de 0 a 60). Passado isso, o Inter dá baixa sozinho e ele aparece como <strong>expirado</strong> — aí use <strong>Prorrogar</strong> no título para gerar outro. Vale para os boletos emitidos daqui para frente.</div></div>
                 <div class="col-md-4"><label class="form-label">Ambiente</label>
                     <select name="ambiente" class="form-select"><option value="producao" <?= $conta['inter_ambiente'] === 'producao' ? 'selected' : '' ?>>Produção</option><option value="sandbox" <?= $conta['inter_ambiente'] === 'sandbox' ? 'selected' : '' ?>>Sandbox (teste)</option></select></div>
                 <div class="col-md-8"><label class="form-label">Client ID</label><input type="text" name="client_id" class="form-control" value="<?= e($conta['inter_client_id']) ?>"></div>
@@ -114,7 +122,7 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
                 <?php if (!contaTemInter($conta) || $falta): ?>
                     Salve antes a integração completa (ativar, Client ID, Client Secret, certificado e chave).
                 <?php else: ?>
-                    Confere certificado e chave, pede um token, lê os boletos e o webhook — não emite nada. Tudo fica na <a href="/contas/auditoria.php?id=<?= (int) $id ?>">Auditoria do banco</a>.
+                    <?= contaEmiteBoletos($conta) ? 'Confere certificado e chave, pede um token, lê os boletos e o webhook — não emite nada.' : 'Confere certificado e chave, pede um token do extrato e lê os últimos 7 dias — não baixa nada.' ?> Tudo fica na <a href="/contas/auditoria.php?id=<?= (int) $id ?>">Auditoria do banco</a>.
                 <?php endif; ?>
             </span>
         </form>
@@ -131,5 +139,15 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
         <?php endif; ?>
     </div>
 </div>
+
+<script>
+// "Só extrato": esconde o que é de boleto.
+function mostrarOpcoesBoleto() {
+    const soExtrato = document.querySelector('input[name=uso][value=extrato]').checked;
+    document.querySelectorAll('.so-boleto').forEach((el) => (el.hidden = soExtrato));
+}
+document.querySelectorAll('input[name=uso]').forEach((r) => r.addEventListener('change', mostrarOpcoesBoleto));
+mostrarOpcoesBoleto();
+</script>
 
 <?php require __DIR__ . '/../../includes/layout_footer.php'; ?>

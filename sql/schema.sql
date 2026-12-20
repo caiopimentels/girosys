@@ -654,3 +654,7 @@ CREATE TABLE extrato_cheques (
     UNIQUE KEY (conta_id, id_banco),
     FOREIGN KEY (conta_id) REFERENCES contas_bancarias(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Conta do Inter só para o extrato (cheques), sem emitir boletos.
+ALTER TABLE contas_bancarias
+    ADD COLUMN inter_boletos TINYINT(1) NOT NULL DEFAULT 1 COMMENT '0 = a integração só lê o extrato' AFTER inter_boleto_automatico;

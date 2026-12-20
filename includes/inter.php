@@ -12,6 +12,12 @@ function contaTemInter(array $conta): bool
     return ($conta['integracao'] ?? '') === 'inter';
 }
 
+/** A conta emite boletos? (0 = a integração do Inter só lê o extrato, para os cheques). */
+function contaEmiteBoletos(array $conta): bool
+{
+    return contaTemInter($conta) && (int) ($conta['inter_boletos'] ?? 1) === 1;
+}
+
 /** O que falta configurar para a conta emitir boleto (vazio = pronta). */
 function pendenciasInter(array $conta): array
 {
@@ -42,7 +48,7 @@ function contasInter(PDO $pdo): array
 {
     return array_values(array_filter(
         $pdo->query("SELECT * FROM contas_bancarias WHERE ativo = 1 AND integracao = 'inter' ORDER BY nome")->fetchAll(),
-        fn ($c) => !pendenciasInter($c)
+        fn ($c) => contaEmiteBoletos($c) && !pendenciasInter($c)
     ));
 }
 
@@ -153,7 +159,9 @@ function interToken(PDO $pdo, array $conta, bool $renovar = false, string $escop
     if (!$r['ok']) {
         throw new RuntimeException($escopo === 'extrato'
             ? 'O Inter não liberou o extrato desta conta (' . $r['mensagem'] . '). Marque a permissão "Consultar extrato e saldo" na integração (Internet Banking do Inter › Integrações).'
-            : $r['mensagem']);
+            : $r['mensagem'] . (stripos($r['mensagem'], 'scope') !== false
+                ? ' — esta integração do Inter não tem a permissão de boletos. Na integração (Internet Banking do Inter › Integrar), marque "Emitir, cancelar e consultar boletos" (e "Consultar extrato e saldo" para os cheques).'
+                : ''));
     }
     $expira = date('Y-m-d H:i:s', time() + (int) ($r['json']['expires_in'] ?? 3600));
     $pdo->prepare("UPDATE contas_bancarias SET {$col} = ?, {$col}_expira = ? WHERE id = ?")
@@ -452,7 +460,7 @@ function conferirContaInter(PDO $pdo, array $conta): string
  */
 function conferenciaAutomaticaBoletos(PDO $pdo, bool $agora = false): array
 {
-    $contas = $pdo->query("SELECT * FROM contas_bancarias WHERE integracao = 'inter' AND ativo = 1"
+    $contas = $pdo->query("SELECT * FROM contas_bancarias WHERE integracao = 'inter' AND inter_boletos = 1 AND ativo = 1"
         . ($agora ? '' : ' AND conferencia_horario IS NOT NULL AND NOW() >= TIMESTAMP(CURDATE(), conferencia_horario)
             AND (conferencia_ultima_em IS NULL OR conferencia_ultima_em < TIMESTAMP(CURDATE(), conferencia_horario))'))->fetchAll();
     $feitas = [];
@@ -724,10 +732,11 @@ function testarApiInter(PDO $pdo, array $conta): array
         return $passos;
     }
 
-    // 2. Token (credenciais + certificado)
+    // 2. Token (credenciais + certificado). Conta só de extrato: pede o token do extrato.
+    $soExtrato = !contaEmiteBoletos($conta);
     $inicio = microtime(true);
     try {
-        interToken($pdo, $conta, true);
+        interToken($pdo, $conta, true, $soExtrato ? 'extrato' : 'cobranca');
         $passos[] = ['Autenticação (token)', true, 'Client ID, Client Secret e certificado aceitos pelo Inter (' . (int) round((microtime(true) - $inicio) * 1000) . ' ms) · ambiente ' . ($conta['inter_ambiente'] === 'sandbox' ? 'sandbox' : 'produção') . '.'];
     } catch (Throwable $e) {
         // Só o tamanho e o fim do secret gravado, para conferir com o do Inter sem expor o valor.
@@ -738,6 +747,25 @@ function testarApiInter(PDO $pdo, array $conta): array
         return $passos;
     }
     $conta = contaBancaria($pdo, (int) $conta['id']);
+
+    if ($soExtrato) {
+        // 3. Leitura do extrato (só lê, não baixa nada).
+        try {
+            if (!function_exists('interListarExtrato')) {
+                throw new RuntimeException('A integração bancária instalada não lê extrato: atualize a pasta integracao_bancaria no servidor (versão 1.8 ou mais nova).');
+            }
+            $r = interListarExtrato(contaParaIntegracao($conta), date('Y-m-d', strtotime('-7 days')), date('Y-m-d'), contextoInter($pdo, $conta, 'extrato'));
+            if (!$r['ok']) {
+                throw new RuntimeException($r['mensagem'] ?: 'O Inter recusou o extrato.');
+            }
+            $cheques = count(array_filter($r['lancamentos'], 'lancamentoEhCheque'));
+            $passos[] = ['Leitura do extrato', true, 'Permissão OK · ' . count($r['lancamentos']) . ' lançamento(s) nos últimos 7 dias (' . $cheques . ' de cheque).'];
+        } catch (Throwable $e) {
+            $passos[] = ['Leitura do extrato', false, $e->getMessage()];
+        }
+        $passos[] = ['Boletos', null, 'Esta conta está marcada para não emitir boletos: o teste não pede a permissão de boletos nem confere o webhook.'];
+        return $passos;
+    }
 
     // 3. Leitura de cobranças (permissão de leitura)
     try {

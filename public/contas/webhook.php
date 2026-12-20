@@ -12,7 +12,7 @@ if (!$conta) {
     flash('danger', 'Conta não encontrada.');
     redirect('/configuracoes/contas.php');
 }
-$pronta = contaTemInter($conta) && !pendenciasInter($conta);
+$pronta = contaEmiteBoletos($conta) && !pendenciasInter($conta);
 $noBanco = null;
 $erroConsulta = null;
 
@@ -91,7 +91,9 @@ $contaAba = 'webhook';
 require __DIR__ . '/../../includes/abas_conta_bancaria.php';
 ?>
 
-<?php if (!$pronta): ?>
+<?php if (contaTemInter($conta) && !contaEmiteBoletos($conta)): ?>
+    <div class="alert alert-light border small" style="max-width: 900px;">Esta conta está como <strong>só extrato</strong> (não emite boletos), então não precisa de webhook. Para mudar, veja <a href="/contas/inter.php?id=<?= (int) $id ?>">API do banco</a>.</div>
+<?php elseif (!$pronta): ?>
     <div class="alert alert-light border small" style="max-width: 900px;">Esta conta ainda não tem a API do banco configurada. Configure em <a href="/contas/inter.php?id=<?= (int) $id ?>">API do banco</a> para emitir boletos e receber os avisos de pagamento.</div>
 <?php else: ?>
 <div class="secao" style="max-width: 900px;">
