@@ -76,10 +76,10 @@ function salvarCertificadoInter(PDO $pdo, int $contaId, array $arquivoCrt, array
         $destinos[$ext] = $destino;
     }
     if (isset($destinos['crt'])) {
-        $pdo->prepare('UPDATE contas_bancarias SET inter_certificado = ?, inter_token = NULL WHERE id = ?')->execute([$destinos['crt'], $contaId]);
+        $pdo->prepare('UPDATE contas_bancarias SET inter_certificado = ?, inter_token = NULL, inter_token_extrato = NULL WHERE id = ?')->execute([$destinos['crt'], $contaId]);
     }
     if (isset($destinos['key'])) {
-        $pdo->prepare('UPDATE contas_bancarias SET inter_chave = ?, inter_token = NULL WHERE id = ?')->execute([$destinos['key'], $contaId]);
+        $pdo->prepare('UPDATE contas_bancarias SET inter_chave = ?, inter_token = NULL, inter_token_extrato = NULL WHERE id = ?')->execute([$destinos['key'], $contaId]);
     }
 }
 
@@ -135,10 +135,12 @@ function registrarChamadaBanco(int $contaId, string $operacao, string $metodo, s
 }
 
 /** Access token (guardado criptografado até perto de vencer). */
-function interToken(PDO $pdo, array $conta, bool $renovar = false): string
+// $escopo 'extrato': token à parte (permissão própria no Inter), guardado em inter_token_extrato.
+function interToken(PDO $pdo, array $conta, bool $renovar = false, string $escopo = 'cobranca'): string
 {
-    if (!$renovar && $conta['inter_token'] && $conta['inter_token_expira'] && strtotime($conta['inter_token_expira']) > time() + 60) {
-        $token = descriptografar($conta['inter_token']);
+    $col = $escopo === 'extrato' ? 'inter_token_extrato' : 'inter_token';
+    if (!$renovar && $conta[$col] && $conta[$col . '_expira'] && strtotime($conta[$col . '_expira']) > time() + 60) {
+        $token = descriptografar($conta[$col]);
         if ($token) {
             return $token;
         }
@@ -146,12 +148,15 @@ function interToken(PDO $pdo, array $conta, bool $renovar = false): string
     if ($falta = pendenciasInter($conta)) {
         throw new InvalidArgumentException('Configure a integração com o Inter: falta ' . implode(', ', $falta) . '.');
     }
-    $r = interPedirToken(contaParaIntegracao($conta), (string) descriptografar($conta['inter_client_secret']), contextoInter($pdo, $conta));
+    $r = interPedirToken(contaParaIntegracao($conta), (string) descriptografar($conta['inter_client_secret']), contextoInter($pdo, $conta, $escopo),
+        $escopo === 'extrato' ? INTER_ESCOPOS_EXTRATO : INTER_ESCOPOS_COBRANCA);
     if (!$r['ok']) {
-        throw new RuntimeException($r['mensagem']);
+        throw new RuntimeException($escopo === 'extrato'
+            ? 'O Inter não liberou o extrato desta conta (' . $r['mensagem'] . '). Marque a permissão "Consultar extrato e saldo" na integração (Internet Banking do Inter › Integrações).'
+            : $r['mensagem']);
     }
     $expira = date('Y-m-d H:i:s', time() + (int) ($r['json']['expires_in'] ?? 3600));
-    $pdo->prepare('UPDATE contas_bancarias SET inter_token = ?, inter_token_expira = ? WHERE id = ?')
+    $pdo->prepare("UPDATE contas_bancarias SET {$col} = ?, {$col}_expira = ? WHERE id = ?")
         ->execute([criptografar($r['json']['access_token']), $expira, $conta['id']]);
     return $r['json']['access_token'];
 }

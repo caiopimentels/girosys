@@ -20,7 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $segredo = input('client_secret');
             $antes = ['integracao' => $conta['integracao'], 'inter_ambiente' => $conta['inter_ambiente'], 'inter_client_id' => $conta['inter_client_id'], 'inter_conta_corrente' => $conta['inter_conta_corrente'], 'inter_boleto_automatico' => $conta['inter_boleto_automatico'] ? 'sim' : 'não', 'inter_dias_expiracao' => (int) $conta['inter_dias_expiracao']];
             $diasExpiracao = max(0, min(60, (int) ($_POST['dias_expiracao'] ?? 60)));
-            $pdo->prepare('UPDATE contas_bancarias SET integracao = ?, inter_ambiente = ?, inter_client_id = ?, inter_conta_corrente = ?, inter_boleto_automatico = ?, inter_dias_expiracao = ?, inter_token = NULL' . ($segredo !== '' ? ', inter_client_secret = ?' : '') . ' WHERE id = ?')
+            $pdo->prepare('UPDATE contas_bancarias SET integracao = ?, inter_ambiente = ?, inter_client_id = ?, inter_conta_corrente = ?, inter_boleto_automatico = ?, inter_dias_expiracao = ?, inter_token = NULL, inter_token_extrato = NULL' . ($segredo !== '' ? ', inter_client_secret = ?' : '') . ' WHERE id = ?')
                 ->execute(array_merge([$ativa ? 'inter' : 'nenhuma', input('ambiente') === 'sandbox' ? 'sandbox' : 'producao', input('client_id') ?: null, input('conta_corrente') ?: null, isset($_POST['boleto_automatico']) ? 1 : 0, $diasExpiracao],
                     $segredo !== '' ? [criptografar($segredo)] : [], [$id]));
             salvarCertificadoInter($pdo, $id, $_FILES['certificado'] ?? [], $_FILES['chave'] ?? []);

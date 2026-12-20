@@ -154,6 +154,7 @@ if (isset($_GET['imprimir'])) {
 <html lang="pt-br">
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Contas a receber · <?= date('d/m/Y') ?></title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -169,6 +170,15 @@ if (isset($_GET['imprimir'])) {
         .grupo-cliente { break-inside: auto; }
         tr { break-inside: avoid; }
         @media print { .nao-imprimir { display: none !important; } .folha { padding: 0; } @page { size: landscape; margin: 10mm; } }
+        /* Celular: caixas maiores para tocar e a tabela rola de lado (no papel continua igual). */
+        @media screen and (max-width: 768px) {
+            .folha { padding: .75rem; }
+            #escolha-colunas { gap: .35rem .9rem !important; font-size: .9rem; }
+            #escolha-colunas .form-check-input { width: 1.2em; height: 1.2em; }
+            #escolha-colunas strong, #escolha-colunas .btn { flex: 1 1 100%; }
+            #escolha-colunas .btn { padding: .6rem; font-size: 1rem; }
+            .folha table { display: block; overflow-x: auto; white-space: nowrap; }
+        }
     </style>
 </head>
 <body>
@@ -293,7 +303,10 @@ if (isset($_GET['imprimir'])) {
 $pageTitle = 'Contas a receber';
 $pageBreadcrumb = 'Financeiro';
 $activeMenu = 'receber';
-$pageAction = '<a href="/receber/form.php" class="btn btn-outline-secondary"><i class="bi bi-plus-lg"></i> Lançamento avulso</a>'
+$qtdChequesConferir = chequesParaConferir($pdo);
+$pageAction = '<a href="/receber/cheques_extrato.php" class="btn ' . ($qtdChequesConferir ? 'btn-warning' : 'btn-outline-secondary') . '" title="Cheques baixados pelo extrato do Inter"><i class="bi bi-bank"></i> Cheques do extrato'
+        . ($qtdChequesConferir ? ' <span class="badge text-bg-light">' . $qtdChequesConferir . ' para conferir</span>' : '') . '</a>'
+    . '<a href="/receber/form.php" class="btn btn-outline-secondary"><i class="bi bi-plus-lg"></i> Lançamento avulso</a>'
     . '<a href="/operacoes/form.php" class="btn btn-brand"><i class="bi bi-calculator"></i> Nova operação</a>';
 
 // Endereço desta tela trocando alguns parâmetros (null tira o parâmetro).

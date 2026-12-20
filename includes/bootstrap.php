@@ -59,6 +59,7 @@ require_once __DIR__ . '/pagamento_ui.php';
 require_once __DIR__ . '/extrato_cliente.php';
 require_once __DIR__ . '/integracao_bancaria.php';
 require_once __DIR__ . '/inter.php';
+require_once __DIR__ . '/cheques_extrato.php';
 require_once __DIR__ . '/planilha.php';
 require_once __DIR__ . '/importacao_banco.php';
 require_once __DIR__ . '/renegociacao.php';

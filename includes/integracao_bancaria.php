@@ -57,15 +57,16 @@ function contaParaIntegracao(array $conta): array
 
 /**
  * O "contato" do sistema que a integração usa em cada chamada: token (com
- * cache na conta), auditoria (banco_chamadas) e certificado.
+ * cache na conta), auditoria (banco_chamadas) e certificado. $escopo
+ * 'extrato' usa o token do extrato (permissão à parte no Inter).
  */
-function contextoInter(PDO $pdo, array $linha): array
+function contextoInter(PDO $pdo, array $linha, string $escopo = 'cobranca'): array
 {
     $conta = ['_id' => (int) $linha['id']];
     return [
-        'token' => function (bool $forcarNovo) use ($pdo, $conta): array {
+        'token' => function (bool $forcarNovo) use ($pdo, $conta, $escopo): array {
             try {
-                return ['ok' => true, 'token' => interToken($pdo, contaBancaria($pdo, $conta['_id']), $forcarNovo), 'mensagem' => ''];
+                return ['ok' => true, 'token' => interToken($pdo, contaBancaria($pdo, $conta['_id']), $forcarNovo, $escopo), 'mensagem' => ''];
             } catch (Throwable $e) {
                 return ['ok' => false, 'token' => null, 'mensagem' => $e->getMessage()];
             }

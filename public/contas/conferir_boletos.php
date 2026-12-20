@@ -23,6 +23,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'horario
     redirect('/contas/conferir_boletos.php?id=' . $id);
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'horario_cheques') {
+    // Cheques pelo extrato: horário (vazio = desligado). Padrão 09:00, hora da compensação.
+    $horario = preg_match('/^\d{2}:\d{2}$/', input('cheques_horario')) ? input('cheques_horario') . ':00' : null;
+    $pdo->prepare('UPDATE contas_bancarias SET cheques_horario = ? WHERE id = ?')->execute([$horario, $id]);
+    registrarAtividade('contas_bancarias', 'integracao', 'Cheques pelo extrato do ' . $conta['nome'] . ': ' . ($horario ? 'todo dia às ' . substr($horario, 0, 5) : 'desligado'));
+    flash('success', $horario ? 'Cheques pelo extrato todo dia às ' . substr($horario, 0, 5) . '.' : 'Cheques pelo extrato desligado.');
+    redirect('/contas/conferir_boletos.php?id=' . $id);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pronta) {
     $tituloId = (int) ($_POST['titulo'] ?? 0);
     @set_time_limit(300);
@@ -77,6 +86,17 @@ require __DIR__ . '/../../includes/abas_conta_bancaria.php';
         <div class="small text-muted ms-2">
             <?php if ($conta['conferencia_horario']): ?>Ligada.<?php else: ?><strong>Desligada</strong> (horário vazio).<?php endif; ?>
             <?= $conta['conferencia_ultima_em'] ? ' Última: ' . formatDateTime($conta['conferencia_ultima_em']) . ' · ' . e((string) $conta['conferencia_ultima_resumo']) : ' Ainda não rodou. Confira se o cron está ligado no servidor.' ?>
+        </div>
+    </form>
+    <form method="post" class="d-flex flex-wrap align-items-end gap-2 mb-3 p-3 rounded-3" style="background: var(--hover-bg);">
+        <input type="hidden" name="acao" value="horario_cheques">
+        <div><label class="form-label mb-1">Baixar cheques pelo extrato todo dia às</label>
+            <input type="time" name="cheques_horario" class="form-control form-control-sm" style="width: 130px;" value="<?= e(substr((string) $conta['cheques_horario'], 0, 5)) ?>"></div>
+        <button class="btn btn-sm btn-outline-secondary">Salvar horário</button>
+        <div class="small text-muted ms-2" style="max-width: 420px;">
+            <?php if ($conta['cheques_horario']): ?>Ligado.<?php else: ?><strong>Desligado</strong> (horário vazio).<?php endif; ?>
+            <?= $conta['cheques_ultima_em'] ? ' Última: ' . formatDateTime($conta['cheques_ultima_em']) . ' · ' . e((string) $conta['cheques_ultima_resumo']) : '' ?>
+            Precisa da permissão "Consultar extrato e saldo" na integração do Inter. <a href="/receber/cheques_extrato.php">Ver cheques do extrato</a>
         </div>
     </form>
     <form method="post" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').innerHTML = '<span class=&quot;spinner-border spinner-border-sm&quot;></span> Conferindo...';">

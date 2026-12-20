@@ -132,6 +132,7 @@ if (isset($_GET['imprimir'])) {
 <html lang="pt-br">
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Borderô #<?= (int) $op['id'] ?> · <?= e($op['cliente_nome']) ?> · <?= formatDate($op['data_base']) ?></title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
@@ -169,6 +170,14 @@ if (isset($_GET['imprimir'])) {
         .obs { margin-top: 10px; color: #52606d; }
         .botao { text-align: center; margin: 18px 0; }
         .botao button { background: #1f7a4d; color: #fff; border: 0; border-radius: 6px; padding: 8px 18px; font: inherit; font-size: 13px; cursor: pointer; }
+        @media screen and (max-width: 768px) {
+            .folha { padding: 12px; }
+            .topo { flex-direction: column; align-items: flex-start; gap: 6px; } .titulo-doc { text-align: left; }
+            .info, .rodape, .assinaturas { grid-template-columns: 1fr; }
+            .info div { border-right: 0; border-bottom: 1px solid #dde3e8; }
+            table { display: block; overflow-x: auto; }
+            .botao button { width: 100%; padding: 12px; }
+        }
         @media print { .botao { display: none; } .folha { padding: 0; max-width: none; } @page { size: A4 landscape; margin: 10mm; } tr { break-inside: avoid; } }
     </style>
 </head>
@@ -356,17 +365,18 @@ $comBoleto = array_values(array_filter($titulos, fn ($t) => $t['boleto_codigo'] 
 ?>
 <div class="secao">
     <div class="secao-titulo d-flex align-items-center gap-2"><i class="bi bi-receipt"></i> Títulos
-        <?php if ($comBoleto): ?><button type="button" class="btn btn-sm btn-outline-secondary ms-auto nao-imprimir" id="btn-pdfs-boletos"
-            data-itens="<?= e(json_encode(array_map(fn ($t) => ['id' => (int) $t['id'], 'nome' => $t['emitente_nome'] . ' · ' . formatDate($t['data_vencimento'])], $comBoleto))) ?>"
-            onclick="juntarPdfsBoletos(this, JSON.parse(this.dataset.itens), [], <?= e(json_encode('boletos-operacao-' . (int) $op['id'] . '.pdf')) ?>)"><i class="bi bi-file-earmark-pdf"></i> PDF dos boletos (<?= count($comBoleto) ?>)</button><?php endif; ?>
+        <?php // Marque na lista os boletos que quer e baixe só eles num PDF. ?>
+        <?php if ($comBoleto): ?><button type="button" class="btn btn-sm btn-outline-secondary ms-auto nao-imprimir" id="btn-pdfs-boletos" disabled
+            onclick="baixarBoletosMarcados(this)"><i class="bi bi-file-earmark-pdf"></i> PDF dos selecionados (<span id="qtd-boletos-marcados">0</span>)</button><?php endif; ?>
     </div>
     <div class="card">
         <div class="table-responsive">
             <table class="table table-sm table-hover mb-0 align-middle">
-                <thead><tr><th>Tipo</th><th>Pagador</th><th>Banco / nº</th><th>Vencimento</th><th class="text-end">Valor</th><th class="text-end">Dias</th><th class="text-end">Juros</th><th class="text-end">Líquido</th><th>Conta</th><th class="nao-imprimir">Situação</th><th class="nao-imprimir"></th></tr></thead>
+                <thead><tr><?php if ($comBoleto): ?><th class="nao-imprimir" style="width: 1%;"><input type="checkbox" class="form-check-input" id="marcar-boletos" title="Marcar todos os boletos"></th><?php endif; ?><th>Tipo</th><th>Pagador</th><th>Banco / nº</th><th>Vencimento</th><th class="text-end">Valor</th><th class="text-end">Dias</th><th class="text-end">Juros</th><th class="text-end">Líquido</th><th>Conta</th><th class="nao-imprimir">Situação</th><th class="nao-imprimir"></th></tr></thead>
                 <tbody>
                 <?php foreach ($titulos as $t): ?>
                     <tr class="cursor-pointer" data-detalhe="/receber/baixar.php?id=<?= (int) $t['id'] ?>">
+                        <?php if ($comBoleto): ?><td class="nao-imprimir"><?php if (in_array($t, $comBoleto, true)): ?><input type="checkbox" class="form-check-input boleto-marcado" value="<?= (int) $t['id'] ?>" data-nome="<?= e($t['emitente_nome'] . ' · ' . formatDate($t['data_vencimento'])) ?>"><?php endif; ?></td><?php endif; ?>
                         <td><?= tipoTituloLabel($t['tipo']) ?></td>
                         <td><?= e($t['emitente_nome']) ?><?= $t['emitente_documento'] ? '<div class="small text-muted">' . e(documentoFormatado($t['emitente_documento'])) . '</div>' : '' ?></td>
                         <td><?= e(trim($t['banco_titulo'] . ' ' . $t['numero_titulo'])) ?: '-' ?></td>
@@ -384,7 +394,7 @@ $comBoleto = array_values(array_filter($titulos, fn ($t) => $t['boleto_codigo'] 
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
-                <tfoot><tr class="fw-semibold"><td colspan="4">Total</td><td class="text-end text-num"><?= formatMoney($op['total_bruto']) ?></td><td></td><td class="text-end text-num"><?= formatMoney($op['total_juros']) ?></td><td class="text-end text-num"><?= formatMoney($op['total_liquido']) ?></td><td colspan="3"></td></tr></tfoot>
+                <tfoot><tr class="fw-semibold"><?php if ($comBoleto): ?><td class="nao-imprimir"></td><?php endif; ?><td colspan="4">Total</td><td class="text-end text-num"><?= formatMoney($op['total_bruto']) ?></td><td></td><td class="text-end text-num"><?= formatMoney($op['total_juros']) ?></td><td class="text-end text-num"><?= formatMoney($op['total_liquido']) ?></td><td colspan="3"></td></tr></tfoot>
             </table>
         </div>
     </div>
@@ -419,6 +429,31 @@ $comBoleto = array_values(array_filter($titulos, fn ($t) => $t['boleto_codigo'] 
 
 <?php if (!$podeExcluir): ?>
     <div class="small text-muted nao-imprimir">Para excluir a operação, estorne antes os títulos já recebidos ou devolvidos.</div>
+<?php endif; ?>
+
+<?php if ($comBoleto): ?>
+<script>
+// PDF só dos boletos marcados na lista de títulos (o cabeçalho marca/desmarca todos).
+const caixasBoleto = [...document.querySelectorAll('.boleto-marcado')];
+function atualizarBoletosMarcados() {
+    const n = caixasBoleto.filter((c) => c.checked).length;
+    document.getElementById('qtd-boletos-marcados').textContent = n;
+    document.getElementById('btn-pdfs-boletos').disabled = !n;
+    const todos = document.getElementById('marcar-boletos');
+    todos.checked = n === caixasBoleto.length;
+    todos.indeterminate = n > 0 && n < caixasBoleto.length;
+}
+document.getElementById('marcar-boletos').addEventListener('change', (ev) => {
+    caixasBoleto.forEach((c) => (c.checked = ev.target.checked));
+    atualizarBoletosMarcados();
+});
+caixasBoleto.forEach((c) => c.addEventListener('change', atualizarBoletosMarcados));
+function baixarBoletosMarcados(botao) {
+    const itens = caixasBoleto.filter((c) => c.checked).map((c) => ({ id: c.value, nome: c.dataset.nome }));
+    juntarPdfsBoletos(botao, itens, [], <?= json_encode('boletos-operacao-' . (int) $op['id'] . '.pdf') ?>)
+        .then(atualizarBoletosMarcados);
+}
+</script>
 <?php endif; ?>
 
 <?php require __DIR__ . '/../../includes/layout_footer.php'; ?>

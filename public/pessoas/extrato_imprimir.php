@@ -19,6 +19,7 @@ $extrato = extratoCliente($pdo, (int) $cliente['id'], $extDe, $extAte);
 <html lang="pt-br">
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Extrato · <?= e($cliente['nome']) ?></title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -28,6 +29,7 @@ $extrato = extratoCliente($pdo, (int) $cliente['id'], $extDe, $extAte);
         body { background: #fff; font-size: .9rem; }
         .folha { max-width: 900px; margin: 0 auto; padding: 1.5rem; }
         .card { box-shadow: none !important; }
+        @media screen and (max-width: 768px) { .folha { padding: .75rem; } .folha table { display: block; overflow-x: auto; white-space: nowrap; } }
         @media print { .nao-imprimir { display: none !important; } .folha { padding: 0; } @page { margin: 14mm; } }
     </style>
 </head>
