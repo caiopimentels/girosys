@@ -658,3 +658,11 @@ CREATE TABLE extrato_cheques (
 -- Conta do Inter só para o extrato (cheques), sem emitir boletos.
 ALTER TABLE contas_bancarias
     ADD COLUMN inter_boletos TINYINT(1) NOT NULL DEFAULT 1 COMMENT '0 = a integração só lê o extrato' AFTER inter_boleto_automatico;
+
+-- Extrato: conciliado (já recebido à mão) e boleto de depósito que junta vários títulos.
+ALTER TABLE extrato_cheques
+    MODIFY situacao ENUM('baixado', 'devolvido', 'conferir', 'ignorado', 'conciliado') NOT NULL;
+
+ALTER TABLE contas_receber
+    ADD COLUMN boleto_deposito VARCHAR(40) NULL AFTER boleto_nosso_numero,
+    ADD KEY idx_boleto_deposito (boleto_deposito);

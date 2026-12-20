@@ -14,10 +14,10 @@ $boleto = in_array($_GET['boleto'] ?? '', ['a_registrar', 'registrados'], true) 
 $filtros = ['1=1'];
 $params = [];
 if ($busca !== '') {
-    $filtros[] = '(e.nome LIKE ? OR e.documento LIKE ? OR cl.nome LIKE ? OR r.numero_titulo LIKE ? OR r.boleto_nosso_numero LIKE ? OR r.descricao LIKE ?)';
+    $filtros[] = '(e.nome LIKE ? OR e.documento LIKE ? OR cl.nome LIKE ? OR r.numero_titulo LIKE ? OR r.boleto_nosso_numero LIKE ? OR r.descricao LIKE ? OR r.boleto_deposito LIKE ?)';
     // CPF/CNPJ digitado com ou sem pontuação (no cadastro fica só número).
     $doc = preg_match('/^[\d.\-\/ ]+$/', $busca) ? preg_replace('/\D/', '', $busca) : $busca;
-    array_push($params, "%{$busca}%", "%{$doc}%", "%{$busca}%", "%{$busca}%", "%{$busca}%", "%{$busca}%");
+    array_push($params, "%{$busca}%", "%{$doc}%", "%{$busca}%", "%{$busca}%", "%{$busca}%", "%{$busca}%", "%{$busca}%");
 }
 if ($contaId) {
     $filtros[] = 'COALESCE(r.conta_recebimento_id, r.conta_destino_id) = ?';
@@ -472,6 +472,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                             $t['conta_nome'],
                         ])) ?: '—') ?>
                     </div>
+                    <?php if ($t['boleto_deposito']): ?><div class="sub text-nowrap" title="Baixa junto com os outros títulos deste boleto quando o pagamento aparecer no extrato do Inter"><i class="bi bi-collection"></i> boleto de depósito nº <?= e($t['boleto_deposito']) ?></div><?php endif; ?>
                 </td>
                 <td class="text-num"><?= formatDate($t['data_vencimento']) ?></td>
                 <td class="text-end text-num">
@@ -525,6 +526,7 @@ require __DIR__ . '/../../includes/layout_header.php';
     <button type="button" class="btn btn-sm btn-brand" onclick="abrirBaixaLote()"><i class="bi bi-check2-all"></i> Receber</button>
     <button type="button" class="btn btn-sm btn-acao" onclick="renegociarSelecionados()"><i class="bi bi-arrow-left-right"></i> Renegociar</button>
     <?php if ($podeBoleto): ?><button type="button" class="btn btn-sm btn-acao" onclick="abrirRegistroBoletos()"><i class="bi bi-upc-scan"></i> Registrar boleto</button><?php endif; ?>
+    <?php if (usuarioTemPermissao('baixar_receber')): ?><button type="button" class="btn btn-sm btn-acao" onclick="abrirBoletoDeposito()" title="Vários títulos num boleto de depósito do Inter: baixam juntos quando ele for pago"><i class="bi bi-collection"></i> Boleto de depósito</button><?php endif; ?>
     <button type="button" class="btn btn-sm btn-acao" id="btn-pdfs-boletos" onclick="baixarPdfsBoletos(this)"><i class="bi bi-file-earmark-pdf"></i> PDF dos boletos</button>
     <button type="button" class="btn btn-sm btn-acao" onclick="abrirComSelecao({imprimir: 1}, true)"><i class="bi bi-printer"></i> Imprimir</button>
     <button type="button" class="btn btn-sm btn-acao" title="Desmarcar todos" onclick="document.querySelectorAll('.selecao-item').forEach((c) => (c.checked = false)); document.dispatchEvent(new Event('selecao-mudou'));"><i class="bi bi-x-lg"></i></button>
@@ -551,6 +553,22 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <div id="lote-ids"></div>
             </div>
             <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-brand"><i class="bi bi-check2-all"></i> Receber todos</button></div>
+        </form>
+    </div>
+</div>
+<div class="modal fade" id="modal-deposito" tabindex="-1">
+    <div class="modal-dialog">
+        <form method="post" action="/receber/boleto_deposito.php" class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">Boleto de depósito</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <div class="alert alert-light border small" id="deposito-resumo"></div>
+                <input type="hidden" name="voltar" value="<?= e($_SERVER['REQUEST_URI'] ?? '/receber/listar.php') ?>">
+                <label class="form-label">Nosso número do boleto de depósito</label>
+                <input type="text" name="numero" class="form-control" inputmode="numeric" autocomplete="off" placeholder="em branco = tirar a marcação">
+                <div class="form-text">O que aparece no boleto que você gerou no Inter (pode ser só o final, com 6 dígitos ou mais). Quando o pagamento dele aparecer no extrato, os títulos marcados baixam juntos, na data do pagamento, rateando o valor pago. A leitura é a mesma dos cheques (todo dia, ou "Ler extrato agora" em Cheques do extrato).</div>
+                <div id="deposito-ids"></div>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-brand"><i class="bi bi-collection"></i> Salvar</button></div>
         </form>
     </div>
 </div>
@@ -596,6 +614,15 @@ function baixarPdfsBoletos(botao) {
     if (!comBoleto.length) { alert(marcados.length ? 'Nenhum dos marcados tem boleto registrado no banco.' : 'Marque os títulos.'); return; }
     juntarPdfsBoletos(botao, comBoleto.map((c) => ({ id: c.value, nome: c.dataset.nome })),
         marcados.filter((c) => c.dataset.pdf !== '1').map((c) => c.dataset.nome + ': sem boleto no banco'));
+}
+// Boleto de depósito: o nosso número dele em todos os marcados.
+function abrirBoletoDeposito() {
+    const marcados = [...document.querySelectorAll('.selecao-item:checked')];
+    if (!marcados.length) { alert('Marque os títulos do boleto de depósito.'); return; }
+    const soma = marcados.reduce((s, c) => s + Number(c.dataset.valor || 0), 0);
+    document.getElementById('deposito-resumo').innerHTML = '<strong>' + marcados.length + '</strong> título(s) marcado(s)' + (soma ? ' · soma <strong>' + Moeda.reais(soma) + '</strong>' : '') + '. Gere no Inter um boleto de depósito com esse total.';
+    document.getElementById('deposito-ids').innerHTML = marcados.map((c) => '<input type="hidden" name="ids[]" value="' + c.value + '">').join('');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('modal-deposito')).show();
 }
 function excluirTitulo(id, pergunta) {
     if (!confirm(pergunta)) return;

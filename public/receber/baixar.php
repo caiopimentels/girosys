@@ -371,6 +371,9 @@ function modoEdicaoTitulo(editar) {
         </ol>
     </details>
 
+    <?php if ($t['boleto_deposito'] && in_array($t['status'], ['pendente', 'devolvido'], true)): ?>
+        <div class="alert alert-light border small"><i class="bi bi-collection"></i> Está no <strong>boleto de depósito nº <?= e($t['boleto_deposito']) ?></strong>: baixa junto com os outros títulos dele quando o pagamento aparecer no extrato do Inter. Para tirar, marque o título em Contas a receber › Boleto de depósito e salve em branco.</div>
+    <?php endif; ?>
     <?php // Boleto pelo Banco Inter (com Pix): emitir, linha digitável, PDF, consultar, cancelar. ?>
     <?php $contasBoleto = contasInter($pdo); $temBoleto = $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true); ?>
     <?php if ($temBoleto || ($contasBoleto && in_array($t['status'], ['pendente', 'devolvido'], true))): ?>

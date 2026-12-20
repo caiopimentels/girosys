@@ -59,6 +59,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->prepare("UPDATE extrato_cheques SET situacao = 'baixado', titulos = ?, resolvido_por = ? WHERE id = ?")->execute([implode(',', $ids), usuarioAtualId(), $l['id']]);
                 registrarAtividade('contas_receber', 'baixa', 'Cheque(s) compensado(s) no ' . $l['conta_nome'] . ' (extrato, conferido): ' . implode(', ', array_map('rotuloChequeExtrato', $titulos)) . ' em ' . formatDate($l['data']));
                 flash('success', count($titulos) . ' cheque(s) baixado(s) em ' . formatDate($l['data']) . '.');
+            } elseif ($acao === 'conciliar' && $l['operacao'] === 'C') {
+                // O cheque já tinha sido recebido à mão: só liga o lançamento a ele, sem mexer no título.
+                $buscar->execute([(int) ($_POST['ja_recebido'] ?? 0)]);
+                $t = $buscar->fetch();
+                if (!$t || $t['tipo'] !== 'cheque' || $t['status'] !== 'recebido') {
+                    throw new InvalidArgumentException('Escolha um cheque já recebido.');
+                }
+                $pdo->prepare("UPDATE extrato_cheques SET situacao = 'conciliado', titulos = ?, observacao = ?, resolvido_por = ? WHERE id = ?")
+                    ->execute([(string) $t['id'], 'Já estava recebido (baixa à mão em ' . formatDate($t['data_recebimento']) . ')', usuarioAtualId(), $l['id']]);
+                registrarAtividade('contas_receber', 'conferencia', 'Depósito do extrato ' . $l['conta_nome'] . ' ' . formatDate($l['data']) . ' ' . formatMoney($l['valor']) . ' conciliado com ' . rotuloChequeExtrato($t) . ' (já recebido)');
+                flash('success', 'Conciliado com o cheque #' . $t['id'] . ' (já estava recebido).');
+            } elseif ($acao === 'baixar_deposito' && $l['operacao'] === 'C' && $l['titulos']) {
+                // Boleto de depósito pago a menos: baixa os títulos dele rateando o valor pago.
+                $titulos = [];
+                foreach (array_filter(explode(',', $l['titulos'])) as $id) {
+                    $buscar->execute([(int) $id]);
+                    $t = $buscar->fetch();
+                    if ($t && in_array($t['status'], ['pendente', 'devolvido'], true)) {
+                        $titulos[] = $t;
+                    }
+                }
+                if (!$titulos) {
+                    throw new InvalidArgumentException('Os títulos deste boleto de depósito não estão mais em aberto.');
+                }
+                baixarBoletoDeposito($pdo, $titulos, $l['data'], (float) $l['valor'], (int) $l['conta_id']);
+                $pdo->prepare("UPDATE extrato_cheques SET situacao = 'baixado', titulos = ?, resolvido_por = ? WHERE id = ?")->execute([implode(',', array_column($titulos, 'id')), usuarioAtualId(), $l['id']]);
+                registrarAtividade('contas_receber', 'baixa', 'Boleto de depósito pago no ' . $l['conta_nome'] . ' (extrato, conferido) em ' . formatDate($l['data']) . ' ' . formatMoney($l['valor']) . ', rateado: ' . implode(', ', array_map('rotuloTituloExtrato', $titulos)));
+                flash('success', count($titulos) . ' título(s) baixado(s), rateando ' . formatMoney($l['valor']) . '.');
             } elseif ($acao === 'devolver' && $l['operacao'] === 'D' && count($ids) === 1) {
                 $buscar->execute([$ids[0]]);
                 $t = $buscar->fetch();
@@ -100,7 +128,8 @@ require __DIR__ . '/../../includes/layout_header.php';
 <p class="small text-muted" style="max-width: 900px;">
     Todo dia, no horário de compensação (09:00, em Contas bancárias › Conferir boletos), o sistema lê o extrato das contas do Inter:
     depósito de cheque com <strong>um só</strong> cheque em aberto do mesmo valor é baixado sozinho; devolução com um só cheque recebido do mesmo valor
-    estorna a baixa e marca devolvido. O que não der para decidir sozinho fica aqui.
+    estorna a baixa e marca devolvido; cheque que já tinha sido recebido à mão só é <strong>conciliado</strong>.
+    <strong>Boleto de depósito</strong>: quando o boleto com o nosso número marcado nos títulos é pago, todos baixam juntos. O que não der para decidir sozinho fica aqui.
 </p>
 
 <?php if (!$contasInter): ?>
@@ -120,9 +149,24 @@ require __DIR__ . '/../../includes/layout_header.php';
     <?php if (!$conferir): ?><div class="text-muted small">Nada para conferir.</div><?php endif; ?>
     <?php foreach ($conferir as $l):
         $deposito = $l['operacao'] === 'C';
+        // Boleto de depósito pago a menos: os títulos dele já vêm ligados.
+        $doBoleto = [];
+        foreach ($deposito && $l['titulos'] ? array_filter(explode(',', $l['titulos'])) : [] as $tid) {
+            $st = $pdo->prepare('SELECT r.*, e.nome AS emitente_nome, cl.nome AS cliente_nome FROM contas_receber r LEFT JOIN pessoas e ON e.id = r.emitente_id LEFT JOIN pessoas cl ON cl.id = r.cliente_id WHERE r.id = ?');
+            $st->execute([(int) $tid]);
+            if ($row = $st->fetch()) {
+                $doBoleto[] = $row;
+            }
+        }
         // Depósito: cheques em aberto até o valor dele (os de valor igual primeiro); devolução: recebidos do mesmo valor.
-        $cands = $deposito ? candidatosDepositoCheque($pdo, (int) $l['conta_id'], $l['data'], (float) $l['valor'], (float) $l['valor'])
-                           : candidatosDevolucaoCheque($pdo, (int) $l['conta_id'], $l['data'], (float) $l['valor']); ?>
+        $cands = $doBoleto ? [] : ($deposito ? candidatosDepositoCheque($pdo, (int) $l['conta_id'], $l['data'], (float) $l['valor'], (float) $l['valor'])
+                           : candidatosDevolucaoCheque($pdo, (int) $l['conta_id'], $l['data'], (float) $l['valor']));
+        // Cheques do mesmo valor que já foram recebidos à mão: dá para só conciliar.
+        $jaRecebidos = $deposito && !$doBoleto ? chequesJaRecebidos($pdo, $l['data'], (float) $l['valor']) : [];
+        // Selo de cada cheque: nº, banco e agência batem com o extrato?
+        $lx = ['titulo' => (string) $l['texto'], 'descricao' => '', 'detalhes' => [], 'data' => $l['data']];
+        $selo = fn (array $t) => ['certo' => '<span class="badge text-bg-success" title="Nº, banco e agência batem com o extrato">confere</span>',
+            'diferente' => '<span class="badge text-bg-danger" title="Nº, banco ou agência diferente do extrato">não bate</span>', 'sem_dados' => ''][conferenciaCheque($t, $lx)]; ?>
     <div class="card mb-3"><div class="card-body">
         <div class="d-flex flex-wrap gap-3 align-items-baseline mb-2">
             <span class="badge <?= $deposito ? 'text-bg-success' : 'text-bg-danger' ?>"><?= $deposito ? 'Depósito' : 'Devolução' ?></span>
@@ -134,14 +178,26 @@ require __DIR__ . '/../../includes/layout_header.php';
         <div class="small text-warning-emphasis mb-2"><?= e((string) $l['observacao']) ?></div>
         <form method="post" class="form-cheque" data-valor="<?= e((string) $l['valor']) ?>">
             <input type="hidden" name="id" value="<?= (int) $l['id'] ?>">
+            <?php if ($doBoleto): ?>
+            <table class="table table-sm align-middle mb-2">
+                <thead><tr><th>Título</th><th>Pagador</th><th>Cliente</th><th>Vencimento</th><th class="text-end">Valor</th><th>Situação</th></tr></thead>
+                <tbody>
+                <?php foreach ($doBoleto as $t): ?>
+                    <tr><td><a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['id'] ?>')">#<?= (int) $t['id'] ?></a></td><td><?= e($t['emitente_nome'] ?? '-') ?></td><td><?= e($t['cliente_nome'] ?? '-') ?></td>
+                        <td class="text-num"><?= formatDate($t['data_vencimento']) ?></td><td class="text-end text-num"><?= formatMoney($t['valor']) ?></td><td><?= badgeStatus(statusTelaReceber($t)) ?></td></tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            <?php endif; ?>
             <?php if ($cands): ?>
             <table class="table table-sm align-middle mb-2">
-                <thead><tr><th style="width: 32px;"></th><th>Cheque</th><th>Emitente</th><th>Cliente</th><th><?= $deposito ? 'Vencimento' : 'Recebido em' ?></th><th class="text-end">Valor</th></tr></thead>
+                <thead><tr><th style="width: 32px;"></th><th>Cheque</th><th>Banco / ag.</th><th>Emitente</th><th>Cliente</th><th><?= $deposito ? 'Vencimento' : 'Recebido em' ?></th><th class="text-end">Valor</th></tr></thead>
                 <tbody>
                 <?php foreach ($cands as $t): ?>
                     <tr>
                         <td><input type="<?= $deposito ? 'checkbox' : 'radio' ?>" class="form-check-input" name="titulos[]" value="<?= (int) $t['id'] ?>" data-valor="<?= e((string) ($deposito ? $t['valor'] : $t['valor_recebido'])) ?>"></td>
                         <td><a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['id'] ?>')">#<?= (int) $t['id'] ?></a> <?= $t['numero_titulo'] ? 'nº ' . e($t['numero_titulo']) : '' ?><?= $t['status'] === 'devolvido' ? ' <span class="badge text-bg-warning">reapresentado</span>' : '' ?></td>
+                        <td><?= e($t['banco_titulo'] ?: '-') ?> <?= $selo($t) ?></td>
                         <td><?= e($t['emitente_nome'] ?? '-') ?></td>
                         <td><?= e($t['cliente_nome'] ?? '-') ?></td>
                         <td class="text-num"><?= formatDate($deposito ? $t['data_vencimento'] : $t['data_recebimento']) ?></td>
@@ -150,11 +206,31 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <?php endforeach; ?>
                 </tbody>
             </table>
-            <?php else: ?><div class="small text-muted mb-2">Nenhum cheque <?= $deposito ? 'em aberto' : 'recebido nesta conta' ?> que caiba neste valor.</div><?php endif; ?>
+            <?php elseif (!$doBoleto): ?><div class="small text-muted mb-2">Nenhum cheque <?= $deposito ? 'em aberto' : 'recebido nesta conta' ?> que caiba neste valor.</div><?php endif; ?>
+            <?php if ($jaRecebidos): ?>
+            <div class="small fw-semibold mb-1">Ou já foi recebido à mão? Marque o cheque para só conciliar (o título não muda):</div>
+            <table class="table table-sm align-middle mb-2">
+                <tbody>
+                <?php foreach ($jaRecebidos as $t): ?>
+                    <tr>
+                        <td style="width: 32px;"><input type="radio" class="form-check-input" name="ja_recebido" value="<?= (int) $t['id'] ?>"></td>
+                        <td><a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['id'] ?>')">#<?= (int) $t['id'] ?></a> <?= $t['numero_titulo'] ? 'nº ' . e($t['numero_titulo']) : '' ?></td>
+                        <td><?= e($t['banco_titulo'] ?: '-') ?> <?= $selo($t) ?></td>
+                        <td><?= e($t['emitente_nome'] ?? '-') ?></td>
+                        <td><?= e($t['cliente_nome'] ?? '-') ?></td>
+                        <td class="text-num">recebido em <?= formatDate($t['data_recebimento']) ?></td>
+                        <td class="text-end text-num"><?= formatMoney($t['valor_recebido']) ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            <?php endif; ?>
             <?php if ($podeBaixar): ?>
             <div class="d-flex flex-wrap gap-2 align-items-center">
+                <?php if ($doBoleto): ?><button name="acao" value="baixar_deposito" class="btn btn-sm btn-brand" onclick="return confirm('Baixar estes títulos rateando <?= e(formatMoney($l['valor'])) ?> pelo valor de cada um?')"><i class="bi bi-check2-all"></i> Baixar rateando o valor pago</button><?php endif; ?>
+                <?php if ($jaRecebidos): ?><button name="acao" value="conciliar" class="btn btn-sm btn-outline-success" onclick="const r = this.form.querySelector('input[name=ja_recebido]:checked'); if (!r) { alert('Marque o cheque já recebido.'); return false; }"><i class="bi bi-link-45deg"></i> Conciliar com o já recebido</button><?php endif; ?>
                 <?php if ($cands): ?><button name="acao" value="<?= $deposito ? 'baixar' : 'devolver' ?>" class="btn btn-sm <?= $deposito ? 'btn-brand' : 'btn-outline-danger' ?>"><?= $deposito ? '<i class="bi bi-check2-all"></i> Baixar os marcados' : '<i class="bi bi-arrow-return-left"></i> Marcar como devolvido' ?></button><?php endif; ?>
-                <?php if ($deposito): ?><span class="small text-muted soma-marcados">Marcados: R$ 0,00 de <?= formatMoney($l['valor']) ?></span><?php endif; ?>
+                <?php if ($deposito && $cands): ?><span class="small text-muted soma-marcados">Marcados: R$ 0,00 de <?= formatMoney($l['valor']) ?></span><?php endif; ?>
                 <button name="acao" value="ignorar" class="btn btn-sm btn-link text-muted ms-auto" formnovalidate onclick="return confirm('Ignorar este lançamento? (não é de cheque cadastrado no sistema)')">Não é de cheque do sistema: ignorar</button>
             </div>
             <?php endif; ?>
@@ -177,7 +253,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <td><?= $h['operacao'] === 'C' ? 'Depósito' : 'Devolução' ?></td>
                     <td class="text-end text-num"><?= formatMoney($h['valor']) ?></td>
                     <td class="small text-muted"><?= e((string) $h['texto']) ?></td>
-                    <td><?= ['baixado' => '<span class="badge text-bg-success">Baixado</span>', 'devolvido' => '<span class="badge text-bg-danger">Devolvido</span>', 'ignorado' => '<span class="badge text-bg-secondary">Ignorado</span>'][$h['situacao']] ?? e($h['situacao']) ?></td>
+                    <td><?= ['baixado' => '<span class="badge text-bg-success">Baixado</span>', 'devolvido' => '<span class="badge text-bg-danger">Devolvido</span>', 'ignorado' => '<span class="badge text-bg-secondary">Ignorado</span>', 'conciliado' => '<span class="badge text-bg-info">Conciliado</span>'][$h['situacao']] ?? e($h['situacao']) ?><?= $h['observacao'] && $h['situacao'] !== 'ignorado' ? '<div class="small text-muted">' . e($h['observacao']) . '</div>' : '' ?></td>
                     <td class="small"><?php foreach (array_filter(explode(',', (string) $h['titulos'])) as $tid): ?><a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $tid ?>')">#<?= (int) $tid ?></a> <?php endforeach; ?></td>
                     <td class="small"><?= e($h['usuario_nome'] ?? 'Sistema') ?></td>
                 </tr>
