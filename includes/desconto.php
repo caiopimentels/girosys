@@ -224,7 +224,7 @@ function salvarOperacao(PDO $pdo, array $dados): int
             ]);
             $idsTitulos[] = (int) $pdo->lastInsertId();
         }
-        copiarNossoNumero($pdo, $idsTitulos);
+        congelarTitulosOperacao($pdo, $operacaoId);
 
         $insUso = $pdo->prepare('INSERT INTO operacao_adiantamentos (operacao_id, adiantamento_id, valor_usado, valor_perdoado, dias, juros) VALUES (?, ?, ?, ?, ?, ?)');
         $updUso = $pdo->prepare('UPDATE adiantamentos SET valor_utilizado = valor_utilizado + ? WHERE id = ?');
@@ -526,33 +526,62 @@ function excluirOperacao(PDO $pdo, int $operacaoId): void
     }
 }
 
-/** Refaz dias/juros/líquido de um título da operação (depois de mudar valor ou vencimento). */
-function recalcularTituloOperacao(PDO $pdo, int $tituloId): void
+/**
+ * Operação imutável: guarda os títulos como foram descontados (o borderô).
+ * Daí em diante, mexer no título em Contas a receber não muda a operação;
+ * a tela e o borderô leem daqui (a situação e o boleto vêm do título).
+ */
+function congelarTitulosOperacao(PDO $pdo, int $operacaoId): void
 {
-    $stmt = $pdo->prepare(
-        'SELECT r.id, r.valor, r.data_vencimento, o.data_base, o.taxa, o.dias_compensacao
-         FROM contas_receber r JOIN operacoes o ON o.id = r.operacao_id WHERE r.id = ? AND r.juros IS NOT NULL'
-    );
-    $stmt->execute([$tituloId]);
-    if (!$t = $stmt->fetch()) {
-        return;
-    }
-    $dias = max(0, diasEntre($t['data_base'], $t['data_vencimento']) + (int) $t['dias_compensacao']);
-    $juros = jurosSimples((float) $t['valor'], (float) $t['taxa'], $dias);
-    $pdo->prepare('UPDATE contas_receber SET dias = ?, juros = ?, valor_liquido = ? WHERE id = ?')
-        ->execute([$dias, $juros, round($t['valor'] - $juros, 2), $tituloId]);
+    $pdo->prepare('DELETE FROM operacao_titulos WHERE operacao_id = ?')->execute([$operacaoId]);
+    $pdo->prepare(
+        'INSERT INTO operacao_titulos (operacao_id, conta_receber_id, tipo, emitente_nome, emitente_documento, banco_titulo, agencia_titulo, numero_titulo,
+                                       valor, data_vencimento, dias, juros, valor_liquido, conta_nome)
+         SELECT r.operacao_id, r.id, r.tipo, e.nome, e.documento, r.banco_titulo, r.agencia_titulo, r.numero_titulo,
+                r.valor, r.data_vencimento, r.dias, r.juros, r.valor_liquido, c.nome
+         FROM contas_receber r LEFT JOIN pessoas e ON e.id = r.emitente_id LEFT JOIN contas_bancarias c ON c.id = r.conta_destino_id
+         WHERE r.operacao_id = ? AND r.juros IS NOT NULL ORDER BY r.data_vencimento, r.id'
+    )->execute([$operacaoId]);
 }
 
 /**
- * Refaz os totais da operação a partir dos títulos que ela tem hoje. Não
- * mexe no que já saiu de conta (diferença paga) nem no residual lançado.
+ * Títulos da operação para a tela e o borderô: os dados como foram descontados
+ * (operacao_titulos) com a situação de hoje do título (status, boleto, recebimento).
+ */
+function titulosDaOperacao(PDO $pdo, int $operacaoId): array
+{
+    $stmt = $pdo->prepare('SELECT * FROM operacao_titulos WHERE operacao_id = ? ORDER BY id');
+    $stmt->execute([$operacaoId]);
+    $congelados = $stmt->fetchAll();
+    $stmt = $pdo->prepare('SELECT r.*, e.nome AS emitente_nome, e.documento AS emitente_documento, c.nome AS conta_nome
+        FROM contas_receber r LEFT JOIN pessoas e ON e.id = r.emitente_id LEFT JOIN contas_bancarias c ON c.id = r.conta_destino_id
+        WHERE r.operacao_id = ? AND r.juros IS NOT NULL ORDER BY r.data_vencimento, r.id');
+    $stmt->execute([$operacaoId]);
+    $vivos = array_column($stmt->fetchAll(), null, 'id');
+    if (!$congelados) {
+        return array_values($vivos); // operação de antes da foto (não deve acontecer depois da migração)
+    }
+    $fixos = ['tipo', 'emitente_nome', 'emitente_documento', 'banco_titulo', 'agencia_titulo', 'numero_titulo', 'valor', 'data_vencimento', 'dias', 'juros', 'valor_liquido', 'conta_nome'];
+    return array_map(function ($c) use ($vivos, $fixos) {
+        $vivo = $vivos[$c['conta_receber_id']] ?? ['id' => $c['conta_receber_id'], 'status' => 'excluido', 'valor_recebido' => null, 'vezes_devolvido' => 0,
+            'boleto_codigo' => null, 'boleto_situacao' => null, 'boleto_nosso_numero' => null, 'conta_destino_id' => null, 'data_recebimento' => null];
+        // Situação pela data de hoje do título (pode ter sido prorrogado), não pela do borderô.
+        $situacao = isset($vivos[$c['conta_receber_id']]) ? statusTelaReceber($vivo) : 'excluido';
+        return array_intersect_key($c, array_flip($fixos)) + ['situacao_tela' => $situacao] + $vivo;
+    }, $congelados);
+}
+
+/**
+ * Totais da operação a partir dos títulos como foram descontados. Só o
+ * "Editar operação" (data base, taxa, compensação) usa. Não mexe no que já
+ * saiu de conta (diferença paga) nem no residual lançado.
  */
 function recalcularTotaisOperacao(PDO $pdo, int $operacaoId): void
 {
     $pdo->prepare(
         'UPDATE operacoes o JOIN (
             SELECT operacao_id, SUM(valor) AS bruto, SUM(juros) AS juros, SUM(valor_liquido) AS liquido
-            FROM contas_receber WHERE operacao_id = ? AND juros IS NOT NULL GROUP BY operacao_id
+            FROM operacao_titulos WHERE operacao_id = ? GROUP BY operacao_id
          ) t ON t.operacao_id = o.id
          SET o.total_bruto = t.bruto, o.total_juros = t.juros, o.total_liquido = t.liquido, o.saldo = t.liquido - o.emprestado_atualizado'
     )->execute([$operacaoId]);
@@ -597,10 +626,18 @@ function editarOperacao(PDO $pdo, int $operacaoId, string $dataBase, float $taxa
     $pdo->prepare('UPDATE operacoes SET data_base = ?, taxa = ?, dias_compensacao = ?, observacao = ? WHERE id = ?')
         ->execute([$dataBase, $taxa, max(0, $diasCompensacao), $observacao ?: null, $operacaoId]);
 
-    $stmt = $pdo->prepare('SELECT id FROM contas_receber WHERE operacao_id = ? AND juros IS NOT NULL');
+    // Juros de cada título pelos dados de quando foi descontado (não pelo que mudou depois no título).
+    $stmt = $pdo->prepare('SELECT id, conta_receber_id, valor, data_vencimento FROM operacao_titulos WHERE operacao_id = ?');
     $stmt->execute([$operacaoId]);
-    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $tituloId) {
-        recalcularTituloOperacao($pdo, (int) $tituloId);
+    $updFoto = $pdo->prepare('UPDATE operacao_titulos SET dias = ?, juros = ?, valor_liquido = ? WHERE id = ?');
+    $updTitulo = $pdo->prepare('UPDATE contas_receber SET dias = ?, juros = ?, valor_liquido = ? WHERE id = ? AND juros IS NOT NULL');
+    foreach ($stmt->fetchAll() as $f) {
+        $dias = max(0, diasEntre($dataBase, $f['data_vencimento']) + max(0, $diasCompensacao));
+        $jurosTitulo = jurosSimples((float) $f['valor'], $taxa, $dias);
+        $updFoto->execute([$dias, $jurosTitulo, round($f['valor'] - $jurosTitulo, 2), $f['id']]);
+        if ($f['conta_receber_id']) {
+            $updTitulo->execute([$dias, $jurosTitulo, round($f['valor'] - $jurosTitulo, 2), $f['conta_receber_id']]);
+        }
     }
 
     $stmt = $pdo->prepare('SELECT oa.id, oa.valor_usado, a.data, a.credito FROM operacao_adiantamentos oa JOIN adiantamentos a ON a.id = oa.adiantamento_id WHERE oa.operacao_id = ?');

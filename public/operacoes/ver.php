@@ -80,16 +80,12 @@ if (!$op) {
     redirect('/operacoes/listar.php');
 }
 
-$stmt = $pdo->prepare(
-    'SELECT r.*, e.nome AS emitente_nome, e.documento AS emitente_documento, c.nome AS conta_nome
-     FROM contas_receber r LEFT JOIN pessoas e ON e.id = r.emitente_id LEFT JOIN contas_bancarias c ON c.id = r.conta_destino_id
-     WHERE r.operacao_id = ? ORDER BY r.data_vencimento, r.id'
-);
-$stmt->execute([$id]);
-$titulos = $stmt->fetchAll();
+// Títulos como foram descontados (a operação é imutável) + a situação de hoje de cada um.
+$titulos = titulosDaOperacao($pdo, $id);
 // O residual (cliente ainda deve) também é conta a receber da operação, mas não é título descontado.
-$residual = current(array_filter($titulos, fn ($t) => $t['juros'] === null)) ?: null;
-$titulos = array_values(array_filter($titulos, fn ($t) => $t['juros'] !== null));
+$stmt = $pdo->prepare('SELECT * FROM contas_receber WHERE operacao_id = ? AND juros IS NULL LIMIT 1');
+$stmt->execute([$id]);
+$residual = $stmt->fetch() ?: null;
 
 $stmt = $pdo->prepare(
     'SELECT oa.*, a.data, a.descricao, a.credito, c.nome AS conta_nome
@@ -361,6 +357,28 @@ require __DIR__ . '/../../includes/layout_header.php';
 </div>
 
 <?php
+// Título de tipo que registra boleto, em aberto e numa conta que emite, mas sem boleto: diz o porquê.
+$tiposBoleto = tiposComBoleto($pdo);
+$contasDeBoleto = contasQueEmitemBoleto($pdo);
+$motivoSemBoleto = function (array $t) use ($pdo, $tiposBoleto, $contasDeBoleto): ?string {
+    if (!in_array($t['tipo'], $tiposBoleto, true) || !in_array($t['status'] ?? '', ['pendente', 'devolvido'], true)
+        || ($t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true))) {
+        return null;
+    }
+    if ($t['boleto_nosso_numero'] && !$t['boleto_codigo']) {
+        return 'o título tem o nosso nº ' . $t['boleto_nosso_numero'] . ' (boleto emitido fora do sistema). Se não for, apague o nosso número no Editar do título e registre';
+    }
+    if (!isset($contasDeBoleto[(int) $t['conta_destino_id']])) {
+        return 'a conta do título não emite boleto';
+    }
+    $stmt = $pdo->prepare('SELECT * FROM pessoas WHERE id = ?');
+    $stmt->execute([(int) ($t['emitente_id'] ?? 0)]);
+    $pagador = $stmt->fetch();
+    if (!$pagador) {
+        return 'título sem pagador';
+    }
+    return ($falta = faltandoParaBoleto($pagador)) ? 'complete o cadastro do pagador (falta ' . implode(', ', $falta) . ')' : 'ainda não registrado — abra o título para registrar';
+};
 $comBoleto = array_values(array_filter($titulos, fn ($t) => $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true)));
 ?>
 <div class="secao">
@@ -386,7 +404,8 @@ $comBoleto = array_values(array_filter($titulos, fn ($t) => $t['boleto_codigo'] 
                         <td class="text-end text-num"><?= formatMoney($t['juros']) ?></td>
                         <td class="text-end text-num fw-semibold"><?= formatMoney($t['valor_liquido']) ?></td>
                         <td><?= e($t['conta_nome'] ?? '—') ?></td>
-                        <td class="nao-imprimir"><?= badgeStatus(statusTelaReceber($t)) ?></td>
+                        <td class="nao-imprimir"><?= badgeStatus($t['situacao_tela'] ?? statusTelaReceber($t)) ?>
+                            <?php if ($semBoleto = $motivoSemBoleto($t)): ?><div class="small text-danger mt-1" style="max-width: 220px; white-space: normal;"><i class="bi bi-exclamation-triangle"></i> Sem boleto: <?= e($semBoleto) ?></div><?php endif; ?></td>
                         <td class="nao-imprimir text-end text-nowrap">
                             <?php if (in_array($t, $comBoleto, true)): ?><a href="/receber/boleto_pdf.php?id=<?= (int) $t['id'] ?>" target="_blank" class="btn btn-sm btn-link p-0 me-2" title="PDF do boleto"><i class="bi bi-file-earmark-pdf"></i></a><?php endif; ?>
                             <?php if (in_array($t['status'], ['pendente', 'devolvido'], true)): ?><button type="button" class="btn btn-sm btn-outline-success py-0" onclick="abrirDetalhe('/receber/baixar.php?id=<?= (int) $t['id'] ?>')">Receber</button><?php endif; ?>

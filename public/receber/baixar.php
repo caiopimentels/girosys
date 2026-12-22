@@ -32,7 +32,8 @@ if (!$t) {
 $ehResidual = $t['operacao_id'] && $t['juros'] === null;
 $podeMexer = in_array($t['status'], ['pendente', 'devolvido', 'cancelado'], true);
 // Recebido ou que já voltou devolvido fica no histórico do pagador: não sai.
-$podeExcluir = $podeMexer && (!$t['vezes_devolvido'] || $t['status'] === 'cancelado');
+// Título de operação gravada também não: a operação é imutável (sai só excluindo a operação inteira).
+$podeExcluir = $podeMexer && (!$t['vezes_devolvido'] || $t['status'] === 'cancelado') && !($t['operacao_id'] && !$ehResidual);
 
 // Como o título aparece na auditoria.
 $rotuloTitulo = 'título #' . $id . ' (' . tipoTituloLabel($t['tipo']) . ' ' . formatMoney($t['valor']) . ', vence ' . formatDate($t['data_vencimento'])
@@ -202,27 +203,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ['tipo' => tipoTituloLabel($t['tipo']), 'pagador' => $t['emitente_nome'], 'valor' => formatMoney($t['valor']), 'vencimento' => formatDate($t['data_vencimento']), 'numero' => $t['numero_titulo'], 'nosso' => $t['boleto_nosso_numero'], 'descricao' => $t['descricao'], 'conta' => $t['conta_destino_id']],
                 ['tipo' => tipoTituloLabel($tipo), 'pagador' => $pagadorId == $t['emitente_id'] ? $t['emitente_nome'] : input('pagador_nome'), 'valor' => formatMoney($valor), 'vencimento' => formatDate($venc), 'numero' => input('numero_titulo') ?: null, 'nosso' => $t['boleto_codigo'] ? $t['boleto_nosso_numero'] : (apenasDigitos(input('boleto_nosso_numero')) ?: null), 'descricao' => input('descricao') ?: null, 'conta' => idOuNull($_POST['conta_destino_id'] ?? null)],
                 ['tipo' => 'Tipo', 'pagador' => 'Pagador', 'valor' => 'Valor', 'vencimento' => 'Vencimento', 'numero' => 'Nº', 'nosso' => 'Nosso número', 'descricao' => 'Descrição', 'conta' => 'Conta de destino']));
-            $mudouCalculo = $t['operacao_id'] && !$ehResidual && ((float) $valor !== (float) $t['valor'] || $venc !== $t['data_vencimento']);
-            if ($mudouCalculo) {
-                recalcularTituloOperacao($pdo, $id);
-                recalcularTotaisOperacao($pdo, (int) $t['operacao_id']);
-            }
-            flash('success', 'Título alterado.' . ($mudouCalculo ? ' Juros do título e totais da operação #' . $t['operacao_id'] . ' recalculados — a diferença já paga ao cliente não muda.' : ''));
+            // Operação gravada é imutável: o borderô dela fica como foi descontado (operacao_titulos).
+            flash('success', 'Título alterado.' . ($t['operacao_id'] && !$ehResidual ? ' A operação #' . $t['operacao_id'] . ' não muda: o borderô fica como foi gravado.' : ''));
         } elseif ($acao === 'excluir' && $podeExcluir) {
             if ($t['operacao_id'] && !$ehResidual) {
-                $stmt = $pdo->prepare('SELECT COUNT(*) FROM contas_receber WHERE operacao_id = ? AND juros IS NOT NULL');
-                $stmt->execute([$t['operacao_id']]);
-                if ((int) $stmt->fetchColumn() <= 1) {
-                    throw new InvalidArgumentException('Este é o único título da operação #' . $t['operacao_id'] . '. Para tirar, exclua a operação inteira.');
-                }
+                // Operação gravada é imutável: o título dela não sai sozinho.
+                throw new InvalidArgumentException('Este título é da operação #' . $t['operacao_id'] . ', que já foi gravada e não muda. Para tirar, exclua a operação inteira (sem nada recebido) ou renegocie o título.');
             }
             $pdo->prepare('DELETE FROM contas_receber WHERE id = ?')->execute([$id]);
             registrarAtividade('contas_receber', 'exclusao', 'Excluído o ' . $rotuloTitulo . ($t['operacao_id'] ? ' da operação #' . $t['operacao_id'] : ''));
-            if ($t['operacao_id'] && !$ehResidual) {
-                recalcularTotaisOperacao($pdo, (int) $t['operacao_id']);
-            }
             $pdo->commit();
-            flash('success', 'Título excluído.' . ($t['operacao_id'] && !$ehResidual ? ' Totais da operação #' . $t['operacao_id'] . ' recalculados.' : ''));
+            flash('success', 'Título excluído.');
             redirecionarAposAcao('/receber/listar.php');
         } elseif ($acao === 'excluir') {
             throw new InvalidArgumentException('Título já recebido ou que já voltou devolvido não pode ser excluído (fica no histórico). Estorne o recebimento antes, se for o caso.');
@@ -479,7 +470,7 @@ function modoEdicaoTitulo(editar) {
                     <?php endif; ?>
                     <div class="col-12"><label class="form-label small">Descrição</label><input type="text" name="descricao" class="form-control" maxlength="200" value="<?= e($t['descricao']) ?>"></div>
                     <div class="col-12"><label class="form-label small">Observação</label><textarea name="observacao" class="form-control" rows="2"><?= e($t['observacao']) ?></textarea></div>
-                    <?php if ($t['operacao_id'] && !$ehResidual): ?><div class="col-12 form-text">Mudando valor ou vencimento, os juros deste título e os totais da operação são recalculados.</div><?php endif; ?>
+                    <?php if ($t['operacao_id'] && !$ehResidual): ?><div class="col-12 form-text">A operação #<?= (int) $t['operacao_id'] ?> não muda com esta alteração: o borderô fica como foi gravado.</div><?php endif; ?>
                     <div class="col-12 d-flex justify-content-end gap-2"><button type="button" class="btn btn-sm btn-outline-secondary" onclick="modoEdicaoTitulo(false)">Cancelar</button><button class="btn btn-sm btn-brand"><i class="bi bi-check-lg"></i> Salvar alterações</button></div>
                 </div>
             </form>

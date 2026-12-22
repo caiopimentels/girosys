@@ -125,20 +125,6 @@ function badgeStatus(string $status): string
 // Baixas de contas a receber e a pagar
 // ---------------------------------------------------------------
 
-/**
- * Boleto lançado com o nosso número no campo Nº (só dígitos): copia para o
- * campo próprio, que é por onde a planilha/API do banco acha o título.
- */
-function copiarNossoNumero(PDO $pdo, array $ids): void
-{
-    $ids = array_values(array_filter(array_map('intval', $ids)));
-    if ($ids) {
-        $pdo->prepare("UPDATE contas_receber SET boleto_nosso_numero = numero_titulo
-            WHERE id IN (" . implode(',', array_fill(0, count($ids), '?')) . ") AND tipo = 'boleto' AND boleto_nosso_numero IS NULL AND numero_titulo REGEXP '^[0-9]{6,}$'")
-            ->execute($ids);
-    }
-}
-
 function baixarReceber(PDO $pdo, array $titulo, string $data, float $valor, int $contaId): void
 {
     $pdo->prepare(

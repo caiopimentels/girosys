@@ -120,7 +120,6 @@ function renegociarTitulos(PDO $pdo, array $ids, array $dados): array
             'Renegociação #' . $renegId . ' dos títulos ' . implode(', ', array_map(fn ($t) => '#' . $t['id'], $titulos))]);
         $novos[] = (int) $pdo->lastInsertId();
     }
-    copiarNossoNumero($pdo, $novos);
 
     // Encargos para o cliente: repasse em aberto (desconta numa próxima operação).
     if ($destino === 'cliente' && $encargos > 0) {

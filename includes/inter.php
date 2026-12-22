@@ -902,6 +902,7 @@ function registrarBoletosLote(PDO $pdo, array $ids, ?int $contaId = null): array
         // Título numa conta que não emite boleto não vai sozinho para outra (escolha a conta no registro).
         $conta = $contaId ? $contas[$contaId] : ($contas[(int) $t['conta_destino_id']] ?? (!$t['conta_destino_id'] && count($contas) === 1 ? reset($contas) : null));
         if (!$conta) {
+            registrarAtividade('boletos', 'emissao_boleto', 'Boleto NÃO emitido para o título ' . $rotulo . ': ' . ($t['conta_destino_id'] ? 'a conta do título não emite boleto' : 'sem conta do Inter definida'));
             $falhas[] = $rotulo . ($t['conta_destino_id'] ? ': a conta do título não emite boleto — escolha a conta do Inter no registro ou mude a conta do título' : ': escolha em qual conta do Inter registrar');
             continue;
         }
@@ -910,6 +911,7 @@ function registrarBoletosLote(PDO $pdo, array $ids, ?int $contaId = null): array
             registrarAtividade('boletos', 'emissao_boleto', 'Boleto emitido no ' . $conta['nome'] . ' (registro em lote) para o título ' . $rotulo . ', vence ' . formatDate($t['data_vencimento']));
             $registrados[] = $rotulo;
         } catch (Throwable $e) {
+            registrarAtividade('boletos', 'emissao_boleto', 'Boleto NÃO emitido no ' . $conta['nome'] . ' para o título ' . $rotulo . ': ' . $e->getMessage());
             $falhas[] = $rotulo . ': ' . $e->getMessage();
         }
     }

@@ -180,7 +180,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     flash('success', count($registrados) . ' boleto(s) registrado(s) no Inter.');
                 }
                 if ($falhas) {
-                    flash('warning', 'Boletos não registrados (registre depois em Contas a receber): ' . implode(' · ', array_slice($falhas, 0, 5)) . (count($falhas) > 5 ? ' · e mais ' . (count($falhas) - 5) : ''));
+                    flash('danger', count($falhas) . ' boleto(s) NÃO registrado(s) — veja o motivo de cada um na coluna Situação e registre pelo botão Receber/abrir título: ' . implode(' · ', $falhas));
                 }
             }
         }
@@ -502,6 +502,35 @@ window.OPERACAO = <?= json_encode([
     [base, comp, conta].forEach((el) => { el.addEventListener('input', resumir); el.addEventListener('change', resumir); });
     resumir();
 })();
+</script>
+
+<?php // Gravando: cobre a tela com o aviso (registrar boletos no Inter leva alguns segundos por boleto). ?>
+<div id="gravando-operacao" class="position-fixed top-0 start-0 w-100 h-100 d-none align-items-center justify-content-center" style="z-index: 2000; background: rgba(255,255,255,.85);">
+    <div class="text-center p-4 rounded-4 shadow bg-body" style="max-width: 420px;">
+        <div class="spinner-border text-success mb-3" role="status"></div>
+        <div class="fw-semibold fs-5" id="gravando-titulo">Gravando a operação...</div>
+        <div class="small text-muted mt-1" id="gravando-detalhe">Não feche nem atualize a página.</div>
+    </div>
+</div>
+<script>
+document.getElementById('form-operacao').addEventListener('submit', (ev) => {
+    if (ev.defaultPrevented || ev.submitter?.name === 'salvar_rascunho') return;
+    const boletos = document.querySelector('input[name=registrar_boletos]')?.checked;
+    const qtd = [...document.querySelectorAll('[data-campo=tipo]')].filter((s) => (window.OPERACAO.tiposBoleto || []).includes(s.value)).length;
+    if (boletos && qtd) {
+        document.getElementById('gravando-titulo').textContent = 'Gravando a operação e registrando ' + qtd + ' boleto(s) no Inter...';
+        document.getElementById('gravando-detalhe').textContent = 'Leva alguns segundos por boleto. Não feche nem atualize a página; no fim aparece o que foi registrado e o que deu erro.';
+    }
+    const aviso = document.getElementById('gravando-operacao');
+    aviso.classList.remove('d-none'); aviso.classList.add('d-flex');
+    ev.submitter && (ev.submitter.disabled = true);
+});
+// Voltou pelo "Voltar" do navegador: a página volta da memória com o aviso aberto.
+window.addEventListener('pageshow', () => {
+    const aviso = document.getElementById('gravando-operacao');
+    aviso.classList.add('d-none'); aviso.classList.remove('d-flex');
+    document.querySelectorAll('#form-operacao button[type=submit]').forEach((bt) => (bt.disabled = false));
+});
 </script>
 
 <?php require __DIR__ . '/../../includes/layout_footer.php'; ?>
