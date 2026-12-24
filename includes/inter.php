@@ -299,6 +299,15 @@ function consultarBoletoInter(PDO $pdo, int $tituloId): string
                    boleto_codigo_barras = COALESCE(?, boleto_codigo_barras), boleto_pix = COALESCE(?, boleto_pix) WHERE id = ?')
         ->execute([$situacao, $cob['nosso_numero'] ?: null, $cob['linha'], $cob['barras'], $cob['pix'], $tituloId]);
 
+    // Expirado: o banco baixou e não aceita mais. Limpa o nosso número e a
+    // linha digitável (ninguém manda o boleto morto) e o título fica pronto
+    // para prorrogar com boleto novo.
+    if ($situacao === 'EXPIRADO' && in_array($t['status'], ['pendente', 'devolvido'], true) && $t['boleto_situacao'] !== 'EXPIRADO') {
+        $pdo->prepare('UPDATE contas_receber SET boleto_nosso_numero = NULL, boleto_linha_digitavel = NULL, boleto_codigo_barras = NULL, boleto_pix = NULL WHERE id = ?')->execute([$tituloId]);
+        registrarAtividade('boletos', 'cancelamento_boleto', 'Boleto expirado no ' . $conta['nome'] . ' (nosso nº ' . ($cob['nosso_numero'] ?: $t['boleto_nosso_numero'] ?: '-') . '): título #' . $tituloId
+            . ' (' . ($t['emitente_nome'] ?? '-') . ') ficou sem boleto, pronto para prorrogar');
+    }
+
     if ($situacao === 'RECEBIDO' && in_array($t['status'], ['pendente', 'devolvido'], true)) {
         $valor = (float) ($cob['valor_recebido'] ?? $cob['valor'] ?: $t['valor']);
         $data = $cob['data_situacao'] ?: date('Y-m-d');

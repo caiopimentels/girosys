@@ -191,7 +191,7 @@ require __DIR__ . '/../../includes/layout_header.php';
         <div class="row g-3 align-items-start mt-1">
             <div class="col-md-3"><label class="form-label">Taxa ao pagador (% a.m.)</label>
                 <input type="text" name="taxa" id="taxa" class="form-control" data-moeda inputmode="decimal" placeholder="Sem taxa" value="<?= e($_POST['taxa'] ?? '') ?>"></div>
-            <div class="col-md-9 form-text pt-md-4">Juros simples do dia base até o vencimento de cada parcela nova, cobrados do pagador.
+            <div class="col-md-9 form-text pt-md-4">Juros simples do dia base até o vencimento de cada parcela, cobrados do pagador; "Preencher com o total" já divide em parcelas iguais com os juros embutidos.
                 <?php if ($temClienteUnico && (float) $titulos[0]['cliente_taxa'] > 0): ?>Taxa do cliente <?= e($titulos[0]['cliente_nome']) ?>: <strong><?= formatDecimal($titulos[0]['cliente_taxa']) ?>% a.m.</strong><?php endif; ?></div>
         </div>
         <div class="alert alert-light border small mt-3 mb-0" id="resumo-reneg"></div>
@@ -300,17 +300,23 @@ document.addEventListener('DOMContentLoaded', function () {
         el.textContent = Math.abs(dif) <= folga ? 'Fecha com o total ✓'
             : (dif > 0 ? 'Faltam ' : 'Sobram ') + reais(Math.abs(dif)) + (comTaxa ? ' de principal' : '') + ' para fechar ' + reais(totalNovo());
     }
-    // Mantém os vencimentos e redistribui o total em partes iguais de
-    // principal, cada uma com os juros da taxa até o vencimento dela.
+    // Parcelas iguais: o valor P em que a soma do principal de cada uma
+    // (P sem os juros até o vencimento dela) fecha com o total. A última
+    // absorve o arredondamento dos centavos.
+    function valoresIguais(datas) {
+        const total = totalNovo();
+        const p = Math.round(total / datas.reduce((s, v) => s + 1 / fator(v), 0) * 100) / 100;
+        const valores = datas.map(() => p);
+        const resto = total - datas.slice(0, -1).reduce((s, v) => s + p / fator(v), 0);
+        valores[datas.length - 1] = Math.round(resto * fator(datas[datas.length - 1]) * 100) / 100;
+        return valores;
+    }
+    // Mantém os vencimentos e recalcula os valores em parcelas iguais.
     function recalcularValores() {
         const ls = linhas().filter((l) => l.venc);
         if (!ls.length) { conferir(); return; }
-        const total = totalNovo();
-        const base = Math.floor(total / ls.length * 100) / 100;
-        ls.forEach((l, i) => {
-            const p = i === 0 ? total - base * (ls.length - 1) : base;
-            l.tr.querySelector('[data-parcela-valor]').value = Moeda.formatar(Math.round(p * fator(l.venc) * 100) / 100);
-        });
+        const valores = valoresIguais(ls.map((l) => l.venc));
+        ls.forEach((l, i) => { l.tr.querySelector('[data-parcela-valor]').value = Moeda.formatar(valores[i]); });
         tabela.parcelas.total();
         conferir();
     }
@@ -337,22 +343,21 @@ document.addEventListener('DOMContentLoaded', function () {
         document.getElementById('bloco-div-dias').classList.toggle('d-none', this.value !== 'x');
     });
     function preencher() {
-        const total = totalNovo();
         const n = parseInt(document.getElementById('div-qtd').value, 10) || 0;
         const venc = document.getElementById('div-venc').value;
         if (n < 1 || n > 120 || !venc) { alert('Informe parcelas (1 a 120) e o 1º vencimento.'); return; }
         const escolha = document.getElementById('div-intervalo').value;
         const intervalo = escolha === 'x' ? String(Math.max(1, parseInt(document.getElementById('div-dias').value, 10) || 1)) : escolha;
-        const base = Math.floor(total / n * 100) / 100;
         const [a, m, d] = venc.split('-').map(Number);
-        tabela.parcelas.limpar();
+        const datas = [];
         for (let i = 0; i < n; i++) {
-            const data = (intervalo === 'mes'
+            datas.push((intervalo === 'mes'
                 ? new Date(Date.UTC(a, m - 1 + i, Math.min(d, new Date(Date.UTC(a, m + i, 0)).getUTCDate())))
-                : new Date(Date.UTC(a, m - 1, d + Number(intervalo) * i))).toISOString().slice(0, 10);
-            const principal = i === 0 ? total - base * (n - 1) : base;
-            tabela.parcelas.adicionar({ vencimento: data, valor: Moeda.formatar(Math.round(principal * fator(data) * 100) / 100) });
+                : new Date(Date.UTC(a, m - 1, d + Number(intervalo) * i))).toISOString().slice(0, 10));
         }
+        const valores = valoresIguais(datas);
+        tabela.parcelas.limpar();
+        datas.forEach((data, i) => tabela.parcelas.adicionar({ vencimento: data, valor: Moeda.formatar(valores[i]) }));
         conferir();
     }
     document.getElementById('div-gerar').addEventListener('click', preencher);

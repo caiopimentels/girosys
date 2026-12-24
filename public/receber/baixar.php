@@ -416,21 +416,6 @@ function modoEdicaoTitulo(editar) {
                     <span class="small text-muted">Multa <?= $mBol > 0 ? e(rtrim(rtrim(formatDecimal($mBol, 2), '0'), ',')) . '%' : 'não' ?> · juros <?= $jBol > 0 ? e(rtrim(rtrim(formatDecimal($jBol, 2), '0'), ',')) . '% a.m.' : 'não' ?> (regra do tipo)</span>
                 </form>
             <?php endif; ?>
-            <?php if ($contasBoleto && in_array($t['status'], ['pendente', 'devolvido'], true)): ?>
-            <details class="mt-3" <?= $t['boleto_nosso_numero'] ? 'open' : '' ?>>
-                <summary class="small">Este boleto já foi emitido no Inter (pelo app ou internet banking)? Ligar ao título</summary>
-                <form method="post" class="d-flex flex-wrap gap-2 align-items-end mt-2" onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').innerHTML = 'Procurando no Inter...';">
-                    <input type="hidden" name="acao" value="vincular_boleto">
-                    <div><label class="form-label small mb-1">Conta do Inter</label><select name="boleto_conta_id" class="form-select form-select-sm">
-                        <?php foreach ($contasBoleto as $cb): ?><option value="<?= (int) $cb['id'] ?>" <?= (int) $cb['id'] === (int) $t['conta_destino_id'] ? 'selected' : '' ?>><?= e($cb['nome']) ?></option><?php endforeach; ?></select></div>
-                    <div><label class="form-label small mb-1">Nosso número</label><input type="text" name="nosso_numero" class="form-control form-control-sm" style="width: 200px;" inputmode="numeric"
-                        placeholder="em branco = procurar" value="<?= e((string) ($t['boleto_nosso_numero'] ?: ($t['tipo'] === 'boleto' ? $t['numero_titulo'] : ''))) ?>"></div>
-                    <button class="btn btn-sm btn-outline-secondary"><i class="bi bi-link-45deg"></i> Procurar e ligar</button>
-                    <div class="form-text w-100 mt-0">Sem o nosso número, o sistema procura no Inter um boleto de <?= formatMoney($t['valor']) ?> vencendo em <?= formatDate($t['data_vencimento']) ?>. Ligado, ele baixa sozinho quando for pago (webhook e conferência), como os emitidos pelo sistema.
-                        Muitos de uma vez: <?= usuarioEhAdmin() ? '<a href="/contas/vincular_boletos.php">Vincular boletos emitidos fora do sistema</a>' : 'peça ao administrador (Contas bancárias › Conferir boletos)' ?>.</div>
-                </form>
-            </details>
-            <?php endif; ?>
         <?php endif; ?>
     </div></div>
     <?php endif; ?>
@@ -483,9 +468,21 @@ function modoEdicaoTitulo(editar) {
     <?php if (in_array($t['status'], ['pendente', 'devolvido'], true)): ?>
     <div class="secao">
         <div class="card caixa-receber"><div class="card-body">
-            <div class="caixa-receber-titulo"><i class="bi bi-wallet2"></i> Receber este título</div>
+            <?php $boletoExpirado = $t['boleto_codigo'] && $t['boleto_situacao'] === 'EXPIRADO'; ?>
+            <?php if ($boletoExpirado): ?>
+            <div class="alert alert-warning py-2 small"><i class="bi bi-calendar-x"></i> O banco baixou o boleto por <strong>expirar</strong> (não aceita boleto vencido). Escolha o novo vencimento e prorrogue: sai um boleto novo.</div>
+            <?php endif; ?>
+            <?php // Uma ação por vez: as abas trocam o formulário (só uma data na tela). ?>
+            <div class="abas-acao-titulo mb-3" role="tablist">
+                <button type="button" class="pilula ativa" data-painel-btn="receber" onclick="mostrarPainelTitulo('receber')"><i class="bi bi-wallet2"></i> Recebeu</button>
+                <button type="button" class="pilula" data-painel-btn="prorrogar" onclick="mostrarPainelTitulo('prorrogar')"><i class="bi bi-calendar-plus"></i> Prorrogar / reemitir boleto</button>
+                <button type="button" class="pilula" data-painel-btn="devolver" onclick="mostrarPainelTitulo('devolver')"><i class="bi bi-x-octagon text-danger"></i> <?= $t['status'] === 'devolvido' ? 'Voltou de novo (reapresentado)' : 'Voltou / devolvido' ?></button>
+                <?php if ($t['cliente_id']): ?>
+                <button type="button" class="pilula" data-painel-btn="cliente" onclick="mostrarPainelTitulo('cliente')"><i class="bi bi-arrow-return-left"></i> Devolver para o cliente</button>
+                <?php endif; ?>
+            </div>
             <?php // Valor sugerido = atualizado até a data do recebimento (muda junto com a data). ?>
-            <form method="post" id="form-receber" data-hoje="<?= date('Y-m-d') ?>" data-valor="<?= e((string) $t['valor']) ?>" data-vencimento="<?= e($t['data_vencimento']) ?>"
+            <form method="post" id="form-receber" data-painel="receber" data-hoje="<?= date('Y-m-d') ?>" data-valor="<?= e((string) $t['valor']) ?>" data-vencimento="<?= e($t['data_vencimento']) ?>"
                   data-multa="<?= e((string) $atualizacao['multa_percent']) ?>" data-juros="<?= e((string) $atualizacao['juros_mes']) ?>">
                 <input type="hidden" name="acao" value="receber">
                 <div class="row g-2 align-items-end">
@@ -551,18 +548,6 @@ function modoEdicaoTitulo(editar) {
                 atualizar();
             })();
             </script>
-            <?php // Não pagou: marcar devolvido (de novo, se reapresentado) ou devolver para o cliente. ?>
-            <div class="d-flex flex-wrap gap-2 mt-3 pt-3 border-top">
-                <span class="small text-muted align-self-center me-1">Não pagou?</span>
-                <button type="button" class="pilula py-0" style="height: 34px; font-size: .82rem;" onclick="abrirProrrogar()">
-                    <i class="bi bi-calendar-plus"></i> Prorrogar / reemitir boleto</button>
-                <button type="button" class="pilula py-0" style="height: 34px; font-size: .82rem;" onclick="this.closest('.card-body').querySelector('.bloco-devolver').classList.toggle('d-none');">
-                    <i class="bi bi-x-octagon text-danger"></i> <?= $t['status'] === 'devolvido' ? 'Voltou de novo (reapresentado)' : 'Voltou / devolvido' ?></button>
-                <?php if ($t['cliente_id']): ?>
-                <button type="button" class="pilula py-0" style="height: 34px; font-size: .82rem;" onclick="this.closest('.card-body').querySelector('.bloco-cliente').classList.toggle('d-none');">
-                    <i class="bi bi-arrow-return-left"></i> Devolver para o cliente</button>
-                <?php endif; ?>
-            </div>
             <?php
             // Prorrogar: novo vencimento, juros do vencimento antigo até o novo (pode zerar).
             $contasProrrogar = contasInter($pdo);
@@ -572,7 +557,7 @@ function modoEdicaoTitulo(editar) {
             $sugestaoVenc = max(date('Y-m-d', strtotime('+7 days')), $t['data_vencimento']);
             $atProrrogar = atualizacaoReceber($pdo, $t, $sugestaoVenc);
             ?>
-            <form method="post" class="mt-2 bloco-prorrogar d-none" id="form-prorrogar" data-valor="<?= e((string) $t['valor']) ?>" data-vencimento="<?= e($t['data_vencimento']) ?>"
+            <form method="post" class="d-none" id="form-prorrogar" data-painel="prorrogar" data-valor="<?= e((string) $t['valor']) ?>" data-vencimento="<?= e($t['data_vencimento']) ?>"
                   data-multa="<?= e((string) $atualizacao['multa_percent']) ?>" data-juros="<?= e((string) $atualizacao['juros_mes']) ?>"
                   onsubmit="this.querySelector('button[type=submit]').disabled = true; this.querySelector('button[type=submit]').innerHTML = 'Prorrogando...';">
                 <input type="hidden" name="acao" value="prorrogar">
@@ -580,9 +565,11 @@ function modoEdicaoTitulo(editar) {
                     (<?= e($atualizacao['origem']) ?>). Este fica como <strong>renegociado</strong> no histórico.
                     <?php if ($boletoVivo): ?> O boleto atual é <strong>cancelado no Inter</strong>.<?php endif; ?></div>
                 <div class="row g-2 align-items-end">
-                    <div class="col-md-3"><label class="form-label small">Novo vencimento</label><input type="date" name="novo_vencimento" class="form-control" required min="<?= date('Y-m-d') ?>" value="<?= e($sugestaoVenc) ?>"></div>
+                    <div class="col-md-4"><label class="form-label small d-flex gap-2 text-nowrap">Novo vencimento
+                        <span class="ms-auto text-nowrap"><?php foreach ([7, 15, 30] as $nDias): ?><a href="#" class="ms-1" data-mais-dias="<?= $nDias ?>" title="Hoje + <?= $nDias ?> dias">+<?= $nDias ?>d</a><?php endforeach; ?></span></label>
+                        <input type="date" name="novo_vencimento" class="form-control" required min="<?= date('Y-m-d') ?>" value="<?= e($sugestaoVenc) ?>"></div>
                     <div class="col-md-3"><label class="form-label small">Juros / multa (R$)</label><input type="text" name="encargos" class="form-control" data-moeda inputmode="decimal" value="<?= formatDecimal($atProrrogar['juros'] + $atProrrogar['multa']) ?>"></div>
-                    <div class="col-md-3"><label class="form-check small mb-2"><input type="checkbox" class="form-check-input" name="sem_juros"> Prorrogar sem juros</label></div>
+                    <div class="col-md-2"><label class="form-check small mb-2"><input type="checkbox" class="form-check-input" name="sem_juros"> Prorrogar sem juros</label></div>
                     <div class="col-md-3 text-md-end"><div class="small text-muted">Novo valor</div><div class="fs-5 fw-semibold text-num" data-novo-valor><?= formatMoney($atProrrogar['total']) ?></div></div>
                 </div>
                 <div class="d-flex flex-wrap gap-3 align-items-center mt-2">
@@ -595,11 +582,14 @@ function modoEdicaoTitulo(editar) {
                 </div>
             </form>
             <script>
+            function mostrarPainelTitulo(nome) {
+                document.querySelectorAll('[data-painel]').forEach((p) => p.classList.toggle('d-none', p.dataset.painel !== nome));
+                document.querySelectorAll('[data-painel-btn]').forEach((b) => b.classList.toggle('ativa', b.dataset.painelBtn === nome));
+            }
             function abrirProrrogar() {
+                mostrarPainelTitulo('prorrogar');
                 const f = document.getElementById('form-prorrogar');
-                f.classList.remove('d-none');
                 f.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                f.querySelector('[name="novo_vencimento"]').focus();
             }
             (function () {
                 const f = document.getElementById('form-prorrogar');
@@ -623,12 +613,20 @@ function modoEdicaoTitulo(editar) {
                     f.querySelector('[data-novo-valor]').textContent = 'R$ ' + fmt(Number(d.valor) + (sem.checked ? 0 : ler(enc.value)));
                 }
                 venc.addEventListener('change', calcular);
+                // Atalhos: hoje + N dias.
+                f.querySelectorAll('[data-mais-dias]').forEach((b) => b.addEventListener('click', function (ev) {
+                    ev.preventDefault();
+                    const dt = new Date(Date.now() + Number(this.dataset.maisDias) * 86400000 - 3 * 3600000);
+                    venc.value = dt.toISOString().slice(0, 10);
+                    calcular();
+                }));
                 enc.addEventListener('input', mostrar);
                 sem.addEventListener('change', mostrar);
                 if (location.hash === '#prorrogar' || new URLSearchParams(location.search).has('prorrogar')) abrirProrrogar();
+                else if (<?= json_encode($boletoExpirado) ?>) mostrarPainelTitulo('prorrogar');
             })();
             </script>
-            <form method="post" class="mt-2 bloco-devolver d-none" onsubmit="return confirm('Marcar como devolvido?');">
+            <form method="post" class="d-none" data-painel="devolver" onsubmit="return confirm('Marcar como devolvido?');">
                 <input type="hidden" name="acao" value="devolver">
                 <div class="row g-2 align-items-end">
                     <div class="col-md-3"><label class="form-label small">Data</label><input type="date" name="data" class="form-control" value="<?= date('Y-m-d') ?>"></div>
@@ -640,7 +638,7 @@ function modoEdicaoTitulo(editar) {
                 </div>
             </form>
             <?php if ($t['cliente_id']): ?>
-            <form method="post" class="mt-2 bloco-cliente d-none" onsubmit="return confirm('Devolver para <?= e($t['cliente_nome']) ?>? Sai do contas a receber e vira repasse em aberto dele.');">
+            <form method="post" class="d-none" data-painel="cliente" onsubmit="return confirm('Devolver para <?= e($t['cliente_nome']) ?>? Sai do contas a receber e vira repasse em aberto dele.');">
                 <input type="hidden" name="acao" value="devolver_cliente">
                 <div class="small text-muted mb-2">Sai do seu contas a receber e vira um <strong>repasse em aberto</strong> de <?= e($t['cliente_nome']) ?> (sem sair dinheiro de conta) — corrige pela taxa dele e entra na próxima operação.</div>
                 <div class="row g-2 align-items-end">

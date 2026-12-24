@@ -465,7 +465,8 @@ require __DIR__ . '/../../includes/layout_header.php';
                 </td>
                 <td>
                     <?php // Nosso número em cima (é por ele que se procura no banco); embaixo o resto, sem cortar. ?>
-                    <div class="text-nowrap"><?= $t['boleto_nosso_numero'] ? 'nosso nº ' . e($t['boleto_nosso_numero']) : e(tipoTituloLabel($t['tipo'])) ?><?php if ($temBoleto): ?> <i class="bi bi-upc-scan text-muted" title="Boleto no banco: <?= e(rotuloSituacaoBoleto($t['boleto_situacao'])) ?>"></i><?php endif; ?></div>
+                    <div class="text-nowrap"><?= $t['boleto_nosso_numero'] ? 'nosso nº ' . e($t['boleto_nosso_numero']) : e(tipoTituloLabel($t['tipo'])) ?><?php if ($temBoleto): ?> <i class="bi bi-upc-scan text-muted" title="Boleto no banco: <?= e(rotuloSituacaoBoleto($t['boleto_situacao'])) ?>"></i><?php endif; ?>
+                        <?php if ($t['boleto_situacao'] === 'EXPIRADO' && in_array($t['status'], ['pendente', 'devolvido'], true)): ?> <span class="badge text-bg-warning" title="O banco baixou o boleto: prorrogue com novo vencimento">boleto expirado</span><?php endif; ?></div>
                     <div class="sub" style="max-width: 250px;">
                         <?= e(implode(' · ', array_filter([
                             $t['boleto_nosso_numero'] ? tipoTituloLabel($t['tipo']) : null,
