@@ -28,6 +28,17 @@ set_exception_handler(function (Throwable $e) {
 // não enviado em requisições de origem cruzada.
 $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
 ini_set('session.use_strict_mode', '1');
+// Sessões numa pasta só do sistema: a limpeza padrão do servidor (24 min no
+// Debian/Ubuntu) apagava a sessão antes do tempo de inatividade configurado.
+// Quem encerra por inatividade é o verificarTimeoutSessao(); aqui só se
+// apaga o arquivo de sessão abandonada depois de 12 h.
+$pastaSessoes = __DIR__ . '/../storage/sessoes';
+if (is_dir($pastaSessoes) || @mkdir($pastaSessoes, 0700, true)) {
+    session_save_path($pastaSessoes);
+    ini_set('session.gc_maxlifetime', (string) (12 * 3600));
+    ini_set('session.gc_probability', '1');
+    ini_set('session.gc_divisor', '100');
+}
 session_set_cookie_params([
     'lifetime' => 0,
     'path' => '/',
@@ -75,7 +86,13 @@ $modoModal = !empty($_GET['modal']);
 // que o /assets/js/csrf.js coloca sozinho em todo form e fetch).
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $tokenEnviado = (string) ($_POST['_csrf'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
-    if (!hash_equals($_SESSION['csrf_token'], $tokenEnviado)) {
+    // Tela de login aberta há muito tempo: a sessão dela já acabou e o token
+    // não bate mais. Se o envio veio do próprio sistema (Origin/Referer),
+    // deixa entrar em vez de pedir a senha de novo.
+    $origem = (string) ($_SERVER['HTTP_ORIGIN'] ?? $_SERVER['HTTP_REFERER'] ?? '');
+    $loginDoProprioSite = ($_SERVER['SCRIPT_NAME'] ?? '') === '/login.php' && $origem !== ''
+        && strcasecmp((string) parse_url($origem, PHP_URL_HOST), (string) parse_url('//' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST)) === 0;
+    if (!hash_equals($_SESSION['csrf_token'], $tokenEnviado) && !$loginDoProprioSite) {
         http_response_code(403);
         if (ehRequisicaoAjax()) {
             responderJson(['sucesso' => false, 'mensagem' => 'Sessão desatualizada — recarregue a página e tente de novo.']);

@@ -64,6 +64,7 @@ if (isset($_GET['id']) || ($_POST['acao'] ?? '') === 'desfazer') {
             <div class="col-md-3"><div class="text-muted">Valor original</div><div class="fw-semibold text-num"><?= formatMoney($reneg['total_original']) ?></div></div>
             <div class="col-md-3"><div class="text-muted">Juros + multa até <?= formatDate($reneg['data']) ?></div><div class="fw-semibold text-num"><?= formatMoney($reneg['encargos']) ?></div></div>
             <div class="col-md-3"><div class="text-muted">Encargos</div><div><?= e(destinosEncargos()[$reneg['destino_encargos']]) ?></div></div>
+            <?php if ((float) $reneg['taxa'] > 0): ?><div class="col-md-3"><div class="text-muted">Taxa ao pagador</div><div class="fw-semibold"><?= formatDecimal($reneg['taxa']) ?>% a.m. · <span class="text-num"><?= formatMoney($reneg['juros_taxa']) ?></span> de juros</div></div><?php endif; ?>
             <div class="col-md-3"><div class="text-muted">Novo total</div><div class="fw-semibold text-num"><?= formatMoney($reneg['total_novo']) ?> em <?= (int) $reneg['parcelas'] ?>x</div></div>
             <?php if ($reneg['adiantamento_id']): ?><div class="col-12"><a href="/adiantamentos/form.php?id=<?= (int) $reneg['adiantamento_id'] ?>">Repasse do cliente com os encargos (#<?= (int) $reneg['adiantamento_id'] ?>)</a></div><?php endif; ?>
             <?php if ($reneg['observacao']): ?><div class="col-12"><div class="text-muted">Observação</div><?= nl2br(e($reneg['observacao'])) ?></div><?php endif; ?>
@@ -92,7 +93,7 @@ $clientes = array_values(array_unique(array_filter(array_map(fn ($t) => (int) $t
 $temClienteUnico = count($clientes) === 1 && !array_filter($titulos, fn ($t) => !$t['cliente_id']);
 $erros = [];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'renegociar') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'renegociar' && !$problemas) {
     $parcelas = [];
     foreach ((array) ($_POST['parcelas'] ?? []) as $p) {
         $venc = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($p['vencimento'] ?? '')) ? $p['vencimento'] : '';
@@ -103,15 +104,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['acao'] ?? '') === 'renegoc
     }
     $dados = [
         'data_base' => $dataBase, 'destino' => input('destino'), 'encargos' => input('encargos') === '' ? $encargosCalculados : decimalInput('encargos'),
-        'parcelas' => $parcelas, 'tipo' => input('tipo'), 'conta_destino_id' => $_POST['conta_destino_id'] ?? null,
+        'taxa' => decimalInput('taxa'), 'parcelas' => $parcelas, 'tipo' => input('tipo'), 'conta_destino_id' => $_POST['conta_destino_id'] ?? null,
         'descricao' => input('descricao'), 'observacao' => input('observacao'),
     ];
+    if (!empty($_POST['previa'])) {
+        require __DIR__ . '/_renegociacao_previa.php';
+        exit;
+    }
     $pdo->beginTransaction();
     try {
         [$renegId, $avisos] = renegociarTitulos($pdo, $ids, $dados);
         $destinoTxt = ['pagador' => 'nos novos títulos', 'cliente' => 'para o cliente (repasse)', 'isento' => 'isentos'][$dados['destino']] ?? $dados['destino'];
         registrarAtividade('contas_receber', 'renegociacao', 'Renegociação #' . $renegId . ' de ' . ($titulos[0]['emitente_nome'] ?? '-') . ': títulos '
             . implode(', ', array_map(fn ($t) => '#' . $t['id'], $titulos)) . ' (' . formatMoney($original) . ') · encargos ' . formatMoney((float) $dados['encargos']) . ' ' . $destinoTxt
+            . ($dados['taxa'] > 0 ? ' · taxa ' . formatDecimal($dados['taxa']) . '% a.m. ao pagador' : '')
             . ' · ' . count($parcelas) . ' nova(s) parcela(s): ' . implode(', ', array_map(fn ($p) => formatMoney($p['valor']) . ' em ' . formatDate($p['vencimento']), $parcelas)));
         $pdo->commit();
         flash('success', 'Renegociação #' . $renegId . ' feita: ' . count($titulos) . ' título(s) substituído(s) por ' . count($parcelas) . ' novo(s).');
@@ -131,6 +137,7 @@ $pageTitle = 'Renegociar títulos';
 $pageBreadcrumb = 'Financeiro · Contas a receber';
 $activeMenu = 'receber';
 $pageAction = '<a href="/receber/listar.php" class="btn btn-outline-secondary">Cancelar</a>'
+    . (!$problemas ? '<button type="button" class="btn btn-outline-secondary" id="btn-previa" title="Abre a proposta para imprimir ou salvar em PDF, sem gravar nada"><i class="bi bi-printer"></i> Imprimir prévia</button>' : '')
     . (!$problemas ? '<button type="submit" form="form-reneg" class="btn btn-brand"><i class="bi bi-check-lg"></i> Renegociar</button>' : '');
 require __DIR__ . '/../../includes/layout_header.php';
 ?>
@@ -181,6 +188,12 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <?php endforeach; ?>
             </div>
         </div>
+        <div class="row g-3 align-items-start mt-1">
+            <div class="col-md-3"><label class="form-label">Taxa ao pagador (% a.m.)</label>
+                <input type="text" name="taxa" id="taxa" class="form-control" data-moeda inputmode="decimal" placeholder="Sem taxa" value="<?= e($_POST['taxa'] ?? '') ?>"></div>
+            <div class="col-md-9 form-text pt-md-4">Juros simples do dia base até o vencimento de cada parcela nova, cobrados do pagador.
+                <?php if ($temClienteUnico && (float) $titulos[0]['cliente_taxa'] > 0): ?>Taxa do cliente <?= e($titulos[0]['cliente_nome']) ?>: <strong><?= formatDecimal($titulos[0]['cliente_taxa']) ?>% a.m.</strong><?php endif; ?></div>
+        </div>
         <div class="alert alert-light border small mt-3 mb-0" id="resumo-reneg"></div>
     </div>
 
@@ -200,13 +213,14 @@ require __DIR__ . '/../../includes/layout_header.php';
         </div></div>
         <div class="card">
             <table class="table table-sm mb-0 align-middle tabela-parcelas" id="parcelas-reneg">
-                <thead><tr><th style="width: 40px;">#</th><th style="width: 190px;">Vencimento</th><th style="width: 190px;">Valor (R$)</th><th>Nº / referência (nosso número, se já emitiu)</th><th style="width: 50px;"></th></tr></thead>
+                <thead><tr><th style="width: 40px;">#</th><th style="width: 190px;">Vencimento</th><th style="width: 190px;">Valor (R$)</th><th class="col-juros-taxa text-end" style="width: 150px;">Juros da taxa</th><th>Nº / referência (nosso número, se já emitiu)</th><th style="width: 50px;"></th></tr></thead>
                 <tbody>
                 <?php foreach (($_POST['parcelas'] ?? []) as $i => $p): ?>
                     <tr>
                         <td class="text-muted small numero-parcela"></td>
                         <td><input type="date" name="parcelas[<?= (int) $i ?>][vencimento]" class="form-control form-control-sm" data-campo="vencimento" value="<?= e($p['vencimento'] ?? '') ?>"></td>
                         <td><input type="text" name="parcelas[<?= (int) $i ?>][valor]" class="form-control form-control-sm text-end" data-campo="valor" data-parcela-valor data-moeda inputmode="decimal" value="<?= e($p['valor'] ?? '') ?>"></td>
+                        <td class="col-juros-taxa text-end text-num small text-muted" data-juros-taxa></td>
                         <td><input type="text" name="parcelas[<?= (int) $i ?>][numero]" class="form-control form-control-sm" data-campo="numero" maxlength="60" value="<?= e($p['numero'] ?? '') ?>"></td>
                         <td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger remover-parcela" title="Tirar"><i class="bi bi-x-lg"></i></button></td>
                     </tr>
@@ -215,6 +229,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <tfoot><tr>
                     <td colspan="2"><button type="button" class="btn btn-sm btn-outline-secondary" data-add-parcela><i class="bi bi-plus-lg"></i> Adicionar parcela</button></td>
                     <td class="text-end fw-semibold text-num" data-total-parcelas>R$ 0,00</td>
+                    <td class="col-juros-taxa text-end text-num small fw-semibold" id="total-juros-taxa"></td>
                     <td class="small" id="conferencia-total"></td><td></td>
                 </tr></tfoot>
                 <template>
@@ -222,6 +237,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                         <td class="text-muted small numero-parcela"></td>
                         <td><input type="date" name="parcelas[__i][vencimento]" class="form-control form-control-sm" data-campo="vencimento"></td>
                         <td><input type="text" name="parcelas[__i][valor]" class="form-control form-control-sm text-end" data-campo="valor" data-parcela-valor data-moeda inputmode="decimal"></td>
+                        <td class="col-juros-taxa text-end text-num small text-muted" data-juros-taxa></td>
                         <td><input type="text" name="parcelas[__i][numero]" class="form-control form-control-sm" data-campo="numero" maxlength="60"></td>
                         <td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger remover-parcela" title="Tirar"><i class="bi bi-x-lg"></i></button></td>
                     </tr>
@@ -248,26 +264,74 @@ document.addEventListener('DOMContentLoaded', function () {
     const tabela = document.getElementById('parcelas-reneg');
     const encargos = document.getElementById('encargos');
     const reais = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const dataBase = <?= json_encode($dataBase) ?>;
+    const campoTaxa = document.getElementById('taxa');
     const destino = () => document.querySelector('.destino:checked')?.value || 'isento';
+    const taxa = () => Math.max(0, Moeda.ler(campoTaxa.value));
+    // Total a renegociar sem a taxa (original + encargos, se o pagador paga).
     const totalNovo = () => Math.round((original + (destino() === 'pagador' ? Moeda.ler(encargos.value) : 0)) * 100) / 100;
+    const dias = (venc) => venc ? Math.max(0, Math.round((Date.parse(venc) - Date.parse(dataBase)) / 86400000)) : 0;
+    const fator = (venc) => 1 + taxa() / 100 * dias(venc) / 30;
+    const linhas = () => [...tabela.tBodies[0].rows].map((tr) => ({
+        tr, venc: tr.querySelector('[data-campo="vencimento"]').value, valor: Moeda.ler(tr.querySelector('[data-parcela-valor]').value),
+    }));
     function resumo() {
         const enc = Moeda.ler(encargos.value);
         const txt = { pagador: 'entram nos novos títulos', cliente: 'viram repasse em aberto do cliente', isento: 'são isentos' }[destino()];
         document.getElementById('resumo-reneg').innerHTML = 'Original ' + reais(original) + ' · encargos ' + reais(enc) + ' ' + txt
-            + ' → <strong>novos títulos somam ' + reais(totalNovo()) + '</strong>';
+            + (taxa() > 0 ? ' · mais ' + Moeda.formatar(taxa()) + '% a.m. até cada vencimento' : '')
+            + ' → <strong>novos títulos somam ' + reais(totalNovo()) + (taxa() > 0 ? ' + juros da taxa' : '') + '</strong>';
         conferir();
     }
     function conferir() {
-        const soma = [...tabela.querySelectorAll('[data-parcela-valor]')].reduce((s, c) => s + Moeda.ler(c.value), 0);
-        const dif = Math.round((totalNovo() - soma) * 100) / 100;
+        const comTaxa = taxa() > 0;
+        let soma = 0, principal = 0;
+        linhas().forEach((l) => {
+            const p = l.valor / fator(l.venc);
+            soma += l.valor; principal += p;
+            l.tr.querySelector('[data-juros-taxa]').textContent = comTaxa && l.valor > 0 ? reais(l.valor - p) + ' (' + dias(l.venc) + 'd)' : '';
+        });
+        tabela.querySelectorAll('.col-juros-taxa').forEach((c) => c.classList.toggle('d-none', !comTaxa));
+        document.getElementById('total-juros-taxa').textContent = comTaxa ? reais(soma - principal) : '';
+        const dif = Math.round((totalNovo() - principal) * 100) / 100;
+        const folga = comTaxa ? 0.01 + 0.005 * linhas().length : 0.009;
         const el = document.getElementById('conferencia-total');
-        el.className = 'small ' + (Math.abs(dif) < 0.01 ? 'valor-positivo' : 'text-danger');
-        el.textContent = Math.abs(dif) < 0.01 ? 'Fecha com o total ✓' : (dif > 0 ? 'Faltam ' : 'Sobram ') + reais(Math.abs(dif)) + ' para fechar ' + reais(totalNovo());
+        el.className = 'small ' + (Math.abs(dif) <= folga ? 'valor-positivo' : 'text-danger');
+        el.textContent = Math.abs(dif) <= folga ? 'Fecha com o total ✓'
+            : (dif > 0 ? 'Faltam ' : 'Sobram ') + reais(Math.abs(dif)) + (comTaxa ? ' de principal' : '') + ' para fechar ' + reais(totalNovo());
+    }
+    // Mantém os vencimentos e redistribui o total em partes iguais de
+    // principal, cada uma com os juros da taxa até o vencimento dela.
+    function recalcularValores() {
+        const ls = linhas().filter((l) => l.venc);
+        if (!ls.length) { conferir(); return; }
+        const total = totalNovo();
+        const base = Math.floor(total / ls.length * 100) / 100;
+        ls.forEach((l, i) => {
+            const p = i === 0 ? total - base * (ls.length - 1) : base;
+            l.tr.querySelector('[data-parcela-valor]').value = Moeda.formatar(Math.round(p * fator(l.venc) * 100) / 100);
+        });
+        tabela.parcelas.total();
+        conferir();
     }
     document.querySelectorAll('.destino').forEach((r) => r.addEventListener('change', resumo));
     encargos.addEventListener('input', resumo);
+    campoTaxa.addEventListener('change', () => { resumo(); recalcularValores(); });
     document.addEventListener('parcelas-mudou', conferir);
     tabela.addEventListener('input', conferir);
+    tabela.addEventListener('change', conferir);
+
+    // Prévia: manda o formulário numa aba nova só para imprimir, sem gravar.
+    document.getElementById('btn-previa')?.addEventListener('click', function () {
+        const form = document.getElementById('form-reneg');
+        const campo = document.createElement('input');
+        campo.type = 'hidden'; campo.name = 'previa'; campo.value = '1';
+        form.appendChild(campo);
+        form.target = '_blank';
+        form.submit();
+        form.removeAttribute('target');
+        campo.remove();
+    });
 
     document.getElementById('div-intervalo').addEventListener('change', function () {
         document.getElementById('bloco-div-dias').classList.toggle('d-none', this.value !== 'x');
@@ -283,10 +347,11 @@ document.addEventListener('DOMContentLoaded', function () {
         const [a, m, d] = venc.split('-').map(Number);
         tabela.parcelas.limpar();
         for (let i = 0; i < n; i++) {
-            const data = intervalo === 'mes'
+            const data = (intervalo === 'mes'
                 ? new Date(Date.UTC(a, m - 1 + i, Math.min(d, new Date(Date.UTC(a, m + i, 0)).getUTCDate())))
-                : new Date(Date.UTC(a, m - 1, d + Number(intervalo) * i));
-            tabela.parcelas.adicionar({ vencimento: data.toISOString().slice(0, 10), valor: Moeda.formatar(i === 0 ? total - base * (n - 1) : base) });
+                : new Date(Date.UTC(a, m - 1, d + Number(intervalo) * i))).toISOString().slice(0, 10);
+            const principal = i === 0 ? total - base * (n - 1) : base;
+            tabela.parcelas.adicionar({ vencimento: data, valor: Moeda.formatar(Math.round(principal * fator(data) * 100) / 100) });
         }
         conferir();
     }

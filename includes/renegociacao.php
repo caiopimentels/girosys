@@ -14,6 +14,17 @@ function destinosEncargos(): array
     ];
 }
 
+/**
+ * Taxa da renegociação (% a.m., juros simples): cada parcela nova leva os
+ * juros do dia base até o vencimento dela. Devolve o principal que a
+ * parcela paga (o valor dela sem esses juros).
+ */
+function principalDaParcela(float $valor, float $taxa, string $dataBase, string $vencimento): float
+{
+    $dias = max(0, (int) ((strtotime($vencimento) - strtotime($dataBase)) / 86400));
+    return $valor / (1 + $taxa / 100 * $dias / 30);
+}
+
 /** Títulos selecionados para renegociar, com o atualizado na data base. */
 function titulosParaRenegociar(PDO $pdo, array $ids, string $dataBase): array
 {
@@ -52,8 +63,9 @@ function problemasRenegociacao(array $titulos): array
 }
 
 /**
- * Grava a renegociação. $dados: data_base, destino, encargos, parcelas
- * [[vencimento, valor, numero]], tipo, conta_destino_id, descricao, observacao.
+ * Grava a renegociação. $dados: data_base, destino, encargos, taxa (% a.m.
+ * ao pagador, opcional), parcelas [[vencimento, valor, numero]], tipo,
+ * conta_destino_id, descricao, observacao.
  * Devolve [id da renegociação, avisos[]].
  */
 function renegociarTitulos(PDO $pdo, array $ids, array $dados): array
@@ -79,10 +91,21 @@ function renegociarTitulos(PDO $pdo, array $ids, array $dados): array
         }
     }
     $soma = round(array_sum(array_column($parcelas, 'valor')), 2);
-    if (abs($soma - $totalNovo) > 0.009) {
-        throw new InvalidArgumentException('As novas parcelas somam ' . formatMoney($soma) . ', mas o total a renegociar é ' . formatMoney($totalNovo)
-            . ' (' . formatMoney($original) . ($destino === 'pagador' ? ' + encargos ' . formatMoney($encargos) : '') . '). Ajuste os valores.');
+    $taxa = round(max(0, (float) ($dados['taxa'] ?? 0)), 4);
+    $composicao = ' (' . formatMoney($original) . ($destino === 'pagador' ? ' + encargos ' . formatMoney($encargos) : '') . ')';
+    if ($taxa > 0) {
+        // Com taxa, o que tem que fechar é o principal das parcelas (cada
+        // uma sem os juros até o vencimento dela); a diferença são os juros.
+        $principal = array_sum(array_map(fn ($p) => principalDaParcela((float) $p['valor'], $taxa, $dados['data_base'], $p['vencimento']), $parcelas));
+        if (abs($principal - $totalNovo) > 0.01 + 0.005 * count($parcelas)) {
+            throw new InvalidArgumentException('Sem os juros de ' . formatDecimal($taxa) . '% a.m., as novas parcelas pagam ' . formatMoney($principal) . ', mas o total a renegociar é '
+                . formatMoney($totalNovo) . $composicao . '. Clique em "Preencher com o total" ou ajuste os valores.');
+        }
+    } elseif (abs($soma - $totalNovo) > 0.009) {
+        throw new InvalidArgumentException('As novas parcelas somam ' . formatMoney($soma) . ', mas o total a renegociar é ' . formatMoney($totalNovo) . $composicao . '. Ajuste os valores.');
     }
+    $jurosTaxa = $taxa > 0 ? round($soma - $totalNovo, 2) : 0.0;
+    $totalNovo = $soma;
     $clientes = array_values(array_unique(array_filter(array_map(fn ($t) => (int) $t['cliente_id'], $titulos))));
     $clienteId = count($clientes) === 1 ? $clientes[0] : null;
     if ($destino === 'cliente' && $encargos > 0) {
@@ -93,8 +116,8 @@ function renegociarTitulos(PDO $pdo, array $ids, array $dados): array
     $primeiro = $titulos[0];
     $pagadorId = (int) $primeiro['emitente_id'] ?: null;
 
-    $pdo->prepare('INSERT INTO renegociacoes (data, pagador_id, cliente_id, total_original, encargos, destino_encargos, total_novo, parcelas, observacao, usuario_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        ->execute([$dados['data_base'], $pagadorId, $clienteId, $original, $encargos, $destino, $totalNovo, count($parcelas), $dados['observacao'] ?: null, usuarioAtualId()]);
+    $pdo->prepare('INSERT INTO renegociacoes (data, pagador_id, cliente_id, total_original, encargos, destino_encargos, taxa, juros_taxa, total_novo, parcelas, observacao, usuario_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$dados['data_base'], $pagadorId, $clienteId, $original, $encargos, $destino, $taxa ?: null, $jurosTaxa, $totalNovo, count($parcelas), $dados['observacao'] ?: null, usuarioAtualId()]);
     $renegId = (int) $pdo->lastInsertId();
 
     // Antigos: saem do em aberto e apontam para a renegociação.

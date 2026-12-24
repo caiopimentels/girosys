@@ -518,6 +518,8 @@ CREATE TABLE IF NOT EXISTS renegociacoes (
     total_original DECIMAL(14,2) NOT NULL,
     encargos DECIMAL(14,2) NOT NULL DEFAULT 0 COMMENT 'juros + multa até a data base (o combinado)',
     destino_encargos ENUM('pagador', 'cliente', 'isento') NOT NULL,
+    taxa DECIMAL(7,4) NULL COMMENT '% a.m. cobrada do pagador nas novas parcelas (juros simples até cada vencimento)',
+    juros_taxa DECIMAL(14,2) NOT NULL DEFAULT 0 COMMENT 'juros dessa taxa, já dentro do total_novo',
     total_novo DECIMAL(14,2) NOT NULL,
     parcelas INT NOT NULL,
     adiantamento_id INT NULL COMMENT 'repasse do cliente com os encargos (destino cliente)',
