@@ -371,6 +371,57 @@ function modoEdicaoTitulo(editar) {
     <?php endif; ?>
     <?php // Boleto pelo Banco Inter (com Pix): emitir, linha digitável, PDF, consultar, cancelar. ?>
     <?php $contasBoleto = contasInter($pdo); $temBoleto = $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO'], true); ?>
+    <?php
+    // Prorrogar: novo vencimento, juros do vencimento antigo até o novo (pode
+    // zerar). Sem boleto vivo e já vencido, fica no lugar do "Emitir boleto"
+    // (o banco não aceita boleto vencido); senão, numa aba lá embaixo.
+    $formProrrogar = function (bool $noBoleto) use ($pdo, $t, $atualizacao) {
+            $contasProrrogar = contasInter($pdo);
+            $contaBoletoAtual = (int) ($t['boleto_conta_id'] ?: $t['conta_destino_id']);
+            $boletoVivo = $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO', 'RECEBIDO'], true);
+            $registraBoleto = in_array($t['tipo'], tiposComBoleto($pdo), true);
+            $sugestaoVenc = max(date('Y-m-d', strtotime('+7 days')), $t['data_vencimento']);
+            $atProrrogar = atualizacaoReceber($pdo, $t, $sugestaoVenc);
+        ?>
+            <form method="post" id="form-prorrogar" <?= $noBoleto ? '' : 'class="d-none" data-painel="prorrogar"' ?> data-valor="<?= e((string) $t['valor']) ?>" data-vencimento="<?= e($t['data_vencimento']) ?>"
+                  data-multa="<?= e((string) $atualizacao['multa_percent']) ?>" data-juros="<?= e((string) $atualizacao['juros_mes']) ?>"
+                  onsubmit="this.querySelector('button[type=submit]').disabled = true; this.querySelector('button[type=submit]').innerHTML = 'Prorrogando...';">
+                <input type="hidden" name="acao" value="prorrogar">
+                <?php if ($noBoleto): ?>
+                <div class="small mb-2"><?= $t['boleto_situacao'] === 'EXPIRADO' ? 'O banco baixou o boleto por <strong>expirar</strong>' : 'Venceu em ' . formatDate($t['data_vencimento']) . ' e não tem boleto no banco' ?>
+                    (o banco não aceita boleto vencido). Escolha o novo vencimento: sai um <strong>boleto novo com o valor atualizado</strong>.</div>
+                <?php else: ?>
+                <div class="small text-muted mb-2">Gera um título novo com o novo vencimento e o valor com os juros do vencimento antigo (<?= formatDate($t['data_vencimento']) ?>) até o novo
+                    (<?= e($atualizacao['origem']) ?>). Este fica como <strong>renegociado</strong> no histórico.
+                    <?php if ($boletoVivo): ?> O boleto atual é <strong>cancelado no Inter</strong>.<?php endif; ?></div>
+                <?php endif; ?>
+                <div class="row g-2 align-items-end">
+                    <div class="col-md-4"><label class="form-label small d-flex gap-2 text-nowrap">Novo vencimento
+                        <span class="ms-auto text-nowrap"><?php foreach ([7, 15, 30] as $nDias): ?><a href="#" class="ms-1" data-mais-dias="<?= $nDias ?>" title="Hoje + <?= $nDias ?> dias">+<?= $nDias ?>d</a><?php endforeach; ?></span></label>
+                        <input type="date" name="novo_vencimento" class="form-control" required min="<?= date('Y-m-d') ?>" value="<?= e($sugestaoVenc) ?>"></div>
+                    <div class="col-md-3"><label class="form-label small">Juros / multa (R$)</label><input type="text" name="encargos" class="form-control" data-moeda inputmode="decimal" value="<?= formatDecimal($atProrrogar['juros'] + $atProrrogar['multa']) ?>"></div>
+                    <div class="col-md-2"><label class="form-check small mb-2"><input type="checkbox" class="form-check-input" name="sem_juros"> Prorrogar sem juros</label></div>
+                    <div class="col-md-3 text-md-end"><div class="small text-muted">Novo valor</div><div class="fs-5 fw-semibold text-num" data-novo-valor><?= formatMoney($atProrrogar['total']) ?></div></div>
+                </div>
+                <div class="d-flex flex-wrap gap-3 align-items-center mt-2">
+                    <?php if ($contasProrrogar && $registraBoleto): ?>
+                    <?php if ($noBoleto): ?><input type="hidden" name="emitir_novo" value="1"><span class="small text-muted">Emitir na conta</span><?php else: ?><label class="form-check small mb-0"><input type="checkbox" class="form-check-input" name="emitir_novo" checked> Emitir o novo boleto no Inter</label><?php endif; ?>
+                    <select name="boleto_conta_id" class="form-select form-select-sm" style="width: auto; min-width: 200px;">
+                        <?php foreach ($contasProrrogar as $cb): ?><option value="<?= (int) $cb['id'] ?>" <?= (int) $cb['id'] === $contaBoletoAtual ? 'selected' : '' ?>><?= e($cb['nome']) ?></option><?php endforeach; ?></select>
+                    <?php endif; ?>
+                    <button type="submit" class="btn btn-brand ms-auto"><i class="bi bi-calendar-check"></i> <?= $noBoleto ? 'Prorrogar e emitir boleto' : 'Prorrogar' ?></button>
+                </div>
+            </form>
+        <?php
+    };
+    $faltaBoleto = [];
+    if (!$temBoleto) {
+        $pagadorBoleto = null; if ($t['emitente_id']) { $st = $pdo->prepare('SELECT * FROM pessoas WHERE id = ?'); $st->execute([$t['emitente_id']]); $pagadorBoleto = $st->fetch(); }
+        $faltaBoleto = $pagadorBoleto ? faltandoParaBoleto($pagadorBoleto) : ['pagador'];
+    }
+    $prorrogarNoBoleto = !$temBoleto && !$faltaBoleto && $contasBoleto && in_array($t['status'], ['pendente', 'devolvido'], true)
+        && in_array($t['tipo'], tiposComBoleto($pdo), true) && $t['data_vencimento'] < date('Y-m-d');
+    ?>
     <?php // Cheque e outros tipos que não registram boleto: sem a parte de boleto (a não ser que já tenha um). ?>
     <?php if ($temBoleto || ($contasBoleto && in_array($t['status'], ['pendente', 'devolvido'], true) && in_array($t['tipo'], tiposComBoleto($pdo), true))): ?>
     <div class="card mb-3"><div class="card-body">
@@ -393,15 +444,15 @@ function modoEdicaoTitulo(editar) {
             <div class="d-flex flex-wrap gap-2 align-items-center">
                 <?php if ($t['boleto_linha_digitavel']): ?><a href="/receber/boleto_pdf.php?id=<?= (int) $t['id'] ?>" target="_blank" class="btn btn-sm btn-outline-secondary"><i class="bi bi-file-earmark-pdf"></i> PDF do boleto</a><?php endif; ?>
                 <form method="post" class="d-inline"><input type="hidden" name="acao" value="consultar_boleto"><button class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-repeat"></i> Consultar no Inter</button></form>
-                <?php if (usuarioEhAdmin()): ?><a href="/contas/auditoria.php?id=<?= (int) $t['boleto_conta_id'] ?>&titulo=<?= (int) $t['id'] ?>&de=" class="btn btn-sm btn-outline-secondary" title="Tudo o que foi trocado com o banco sobre este boleto"><i class="bi bi-journal-text"></i> Auditoria do banco</a><?php endif; ?>
                 <?php if ($t['boleto_situacao'] !== 'RECEBIDO'): ?>
                 <form method="post" class="d-inline" onsubmit="return confirm('Cancelar o boleto no Banco Inter?');"><input type="hidden" name="acao" value="cancelar_boleto"><input type="hidden" name="motivo" value="Cancelado pelo beneficiário"><button class="btn btn-sm btn-outline-danger"><i class="bi bi-x-circle"></i> Cancelar boleto</button></form>
                 <?php endif; ?>
                 <span class="small text-muted ms-auto">nº <?= e($t['boleto_nosso_numero'] ?: '-') ?> · emitido <?= formatDateTime($t['boleto_emitido_em']) ?></span>
             </div>
         <?php else: ?>
-            <?php $pagadorBoleto = null; if ($t['emitente_id']) { $st = $pdo->prepare('SELECT * FROM pessoas WHERE id = ?'); $st->execute([$t['emitente_id']]); $pagadorBoleto = $st->fetch(); } ?>
-            <?php $faltaBoleto = $pagadorBoleto ? faltandoParaBoleto($pagadorBoleto) : ['pagador']; ?>
+            <?php if ($prorrogarNoBoleto): ?>
+                <?php $formProrrogar(true); ?>
+            <?php else: ?>
             <?php if ($t['boleto_codigo']): ?><div class="small text-muted mb-2">O boleto anterior está <?= e(mb_strtolower(rotuloSituacaoBoleto($t['boleto_situacao']))) ?>; dá para emitir outro<?= in_array($t['status'], ['pendente', 'devolvido'], true) ? ' — ou <a href="#" onclick="abrirProrrogar(); return false;">prorrogar com novo vencimento (com ou sem juros)</a>' : '' ?>.</div><?php endif; ?>
             <?php if ($faltaBoleto): ?>
                 <div class="small">Para emitir, complete o cadastro do pagador: falta <strong><?= e(implode(', ', $faltaBoleto)) ?></strong>.
@@ -415,6 +466,7 @@ function modoEdicaoTitulo(editar) {
                     <?php [$mBol, $jBol] = regraAtualizacao($pdo, $t); ?>
                     <span class="small text-muted">Multa <?= $mBol > 0 ? e(rtrim(rtrim(formatDecimal($mBol, 2), '0'), ',')) . '%' : 'não' ?> · juros <?= $jBol > 0 ? e(rtrim(rtrim(formatDecimal($jBol, 2), '0'), ',')) . '% a.m.' : 'não' ?> (regra do tipo)</span>
                 </form>
+            <?php endif; ?>
             <?php endif; ?>
         <?php endif; ?>
     </div></div>
@@ -468,17 +520,19 @@ function modoEdicaoTitulo(editar) {
     <?php if (in_array($t['status'], ['pendente', 'devolvido'], true)): ?>
     <div class="secao">
         <div class="card caixa-receber"><div class="card-body">
-            <?php $boletoExpirado = $t['boleto_codigo'] && $t['boleto_situacao'] === 'EXPIRADO'; ?>
+            <?php $boletoExpirado = $t['boleto_codigo'] && $t['boleto_situacao'] === 'EXPIRADO' && !$prorrogarNoBoleto; ?>
             <?php if ($boletoExpirado): ?>
             <div class="alert alert-warning py-2 small"><i class="bi bi-calendar-x"></i> O banco baixou o boleto por <strong>expirar</strong> (não aceita boleto vencido). Escolha o novo vencimento e prorrogue: sai um boleto novo.</div>
             <?php endif; ?>
             <?php // Uma ação por vez: as abas trocam o formulário (só uma data na tela). ?>
             <div class="abas-acao-titulo mb-3" role="tablist">
                 <button type="button" class="pilula ativa" data-painel-btn="receber" onclick="mostrarPainelTitulo('receber')"><i class="bi bi-wallet2"></i> Recebeu</button>
-                <button type="button" class="pilula" data-painel-btn="prorrogar" onclick="mostrarPainelTitulo('prorrogar')"><i class="bi bi-calendar-plus"></i> Prorrogar / reemitir boleto</button>
-                <button type="button" class="pilula" data-painel-btn="devolver" onclick="mostrarPainelTitulo('devolver')"><i class="bi bi-x-octagon text-danger"></i> <?= $t['status'] === 'devolvido' ? 'Voltou de novo (reapresentado)' : 'Voltou / devolvido' ?></button>
+                <?php if (!$prorrogarNoBoleto): ?>
+                <button type="button" class="pilula" data-painel-btn="prorrogar" onclick="mostrarPainelTitulo('prorrogar')" title="Novo vencimento (reemite o boleto)"><i class="bi bi-calendar-plus"></i> Prorrogar</button>
+                <?php endif; ?>
+                <button type="button" class="pilula" data-painel-btn="devolver" onclick="mostrarPainelTitulo('devolver')"><i class="bi bi-x-octagon text-danger"></i> <?= $t['status'] === 'devolvido' ? 'Voltou de novo' : 'Voltou / devolvido' ?></button>
                 <?php if ($t['cliente_id']): ?>
-                <button type="button" class="pilula" data-painel-btn="cliente" onclick="mostrarPainelTitulo('cliente')"><i class="bi bi-arrow-return-left"></i> Devolver para o cliente</button>
+                <button type="button" class="pilula" data-painel-btn="cliente" onclick="mostrarPainelTitulo('cliente')"><i class="bi bi-arrow-return-left"></i> Devolver ao cliente</button>
                 <?php endif; ?>
             </div>
             <?php // Valor sugerido = atualizado até a data do recebimento (muda junto com a data). ?>
@@ -548,47 +602,15 @@ function modoEdicaoTitulo(editar) {
                 atualizar();
             })();
             </script>
-            <?php
-            // Prorrogar: novo vencimento, juros do vencimento antigo até o novo (pode zerar).
-            $contasProrrogar = contasInter($pdo);
-            $contaBoletoAtual = (int) ($t['boleto_conta_id'] ?: $t['conta_destino_id']);
-            $boletoVivo = $t['boleto_codigo'] && !in_array($t['boleto_situacao'], ['CANCELADO', 'EXPIRADO', 'RECEBIDO'], true);
-            $registraBoleto = in_array($t['tipo'], tiposComBoleto($pdo), true);
-            $sugestaoVenc = max(date('Y-m-d', strtotime('+7 days')), $t['data_vencimento']);
-            $atProrrogar = atualizacaoReceber($pdo, $t, $sugestaoVenc);
-            ?>
-            <form method="post" class="d-none" id="form-prorrogar" data-painel="prorrogar" data-valor="<?= e((string) $t['valor']) ?>" data-vencimento="<?= e($t['data_vencimento']) ?>"
-                  data-multa="<?= e((string) $atualizacao['multa_percent']) ?>" data-juros="<?= e((string) $atualizacao['juros_mes']) ?>"
-                  onsubmit="this.querySelector('button[type=submit]').disabled = true; this.querySelector('button[type=submit]').innerHTML = 'Prorrogando...';">
-                <input type="hidden" name="acao" value="prorrogar">
-                <div class="small text-muted mb-2">Gera um título novo com o novo vencimento e o valor com os juros do vencimento antigo (<?= formatDate($t['data_vencimento']) ?>) até o novo
-                    (<?= e($atualizacao['origem']) ?>). Este fica como <strong>renegociado</strong> no histórico.
-                    <?php if ($boletoVivo): ?> O boleto atual é <strong>cancelado no Inter</strong>.<?php endif; ?></div>
-                <div class="row g-2 align-items-end">
-                    <div class="col-md-4"><label class="form-label small d-flex gap-2 text-nowrap">Novo vencimento
-                        <span class="ms-auto text-nowrap"><?php foreach ([7, 15, 30] as $nDias): ?><a href="#" class="ms-1" data-mais-dias="<?= $nDias ?>" title="Hoje + <?= $nDias ?> dias">+<?= $nDias ?>d</a><?php endforeach; ?></span></label>
-                        <input type="date" name="novo_vencimento" class="form-control" required min="<?= date('Y-m-d') ?>" value="<?= e($sugestaoVenc) ?>"></div>
-                    <div class="col-md-3"><label class="form-label small">Juros / multa (R$)</label><input type="text" name="encargos" class="form-control" data-moeda inputmode="decimal" value="<?= formatDecimal($atProrrogar['juros'] + $atProrrogar['multa']) ?>"></div>
-                    <div class="col-md-2"><label class="form-check small mb-2"><input type="checkbox" class="form-check-input" name="sem_juros"> Prorrogar sem juros</label></div>
-                    <div class="col-md-3 text-md-end"><div class="small text-muted">Novo valor</div><div class="fs-5 fw-semibold text-num" data-novo-valor><?= formatMoney($atProrrogar['total']) ?></div></div>
-                </div>
-                <div class="d-flex flex-wrap gap-3 align-items-center mt-2">
-                    <?php if ($contasProrrogar && $registraBoleto): ?>
-                    <label class="form-check small mb-0"><input type="checkbox" class="form-check-input" name="emitir_novo" checked> Emitir o novo boleto no Inter</label>
-                    <select name="boleto_conta_id" class="form-select form-select-sm" style="width: auto; min-width: 200px;">
-                        <?php foreach ($contasProrrogar as $cb): ?><option value="<?= (int) $cb['id'] ?>" <?= (int) $cb['id'] === $contaBoletoAtual ? 'selected' : '' ?>><?= e($cb['nome']) ?></option><?php endforeach; ?></select>
-                    <?php endif; ?>
-                    <button type="submit" class="btn btn-brand ms-auto"><i class="bi bi-calendar-check"></i> Prorrogar</button>
-                </div>
-            </form>
+            <?php if (!$prorrogarNoBoleto) { $formProrrogar(false); } ?>
             <script>
             function mostrarPainelTitulo(nome) {
                 document.querySelectorAll('[data-painel]').forEach((p) => p.classList.toggle('d-none', p.dataset.painel !== nome));
                 document.querySelectorAll('[data-painel-btn]').forEach((b) => b.classList.toggle('ativa', b.dataset.painelBtn === nome));
             }
             function abrirProrrogar() {
-                mostrarPainelTitulo('prorrogar');
                 const f = document.getElementById('form-prorrogar');
+                if (f.dataset.painel) mostrarPainelTitulo('prorrogar');
                 f.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }
             (function () {

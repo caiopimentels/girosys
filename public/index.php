@@ -78,6 +78,20 @@ $compromissos = compromissosCartao($pdo, 6);
 $serieGanhos = serieGanhosMensais($pdo, 12);
 $projecao = projecaoGanhos($serieGanhos, 6);
 $ganho12 = array_sum(array_column($serieGanhos, 'total'));
+$ganhoMes = (float) end($serieGanhos)['total'];
+
+// Evolução do patrimônio: fim de cada um dos últimos 5 meses fechados + hoje.
+$evolucao = [];
+for ($i = 5; $i >= 1; $i--) {
+    $fim = date('Y-m-t', strtotime("-{$i} months", strtotime(date('Y-m-01'))));
+    $evolucao[] = patrimonioEm($pdo, $fim) + ['rotulo' => nomeMes(substr($fim, 0, 7))];
+}
+$evolucao[] = ['data' => $hoje, 'rotulo' => 'Hoje', 'saldo' => round($saldoGlobal, 2), 'repasses' => round($adiantadoAberto, 2), 'receber' => round($receberAberto, 2),
+    'despesas' => round($pagarAberto + $faturasAberto, 2), 'total' => $patrimonio];
+// Some com os meses do começo em que ainda não havia nada.
+while (count($evolucao) > 1 && abs($evolucao[0]['total']) < 0.01 && abs($evolucao[0]['saldo']) < 0.01) {
+    array_shift($evolucao);
+}
 $ganhoProj = array_sum(array_column($projecao['meses'], 'total'));
 
 // Fluxo projetado: entradas pela reputação de quem paga x saídas, de 10 em 10 dias.
@@ -143,9 +157,9 @@ require __DIR__ . '/../includes/layout_header.php';
             <div class="small text-muted"><a href="/adiantamentos/listar.php">ver por cliente</a></div>
         </div></div></div>
         <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body">
-            <div class="kpi-rotulo">Lucro das operações no mês</div>
-            <div class="kpi-valor valor-positivo"><?= formatMoney($lucroMes) ?></div>
-            <div class="small text-muted"><a href="/operacoes/listar.php">ver operações</a></div>
+            <div class="kpi-rotulo">Ganho no mês</div>
+            <div class="kpi-valor valor-positivo"><?= formatMoney($ganhoMes) ?></div>
+            <div class="small text-muted">operações <?= formatMoney($lucroMes) ?><?= abs($ganhoMes - $lucroMes) >= 0.01 ? ' · atraso, renegociação e outros ' . formatMoney($ganhoMes - $lucroMes) : '' ?> · <a href="/relatorios/rentabilidade.php">detalhar</a></div>
         </div></div></div>
         <div class="col-12 col-lg-6"><div class="card h-100"><div class="card-body">
             <div class="kpi-rotulo mb-2">Saldo por conta</div>
@@ -153,13 +167,34 @@ require __DIR__ . '/../includes/layout_header.php';
                 <?php if (!$contas): ?><a href="/contas/form.php">Cadastrar a primeira conta</a><?php endif; ?>
                 <?php foreach ($contas as $c): ?>
                     <a href="/contas/extrato.php?conta=<?= (int) $c['id'] ?>" class="text-reset text-decoration-none">
-                        <div class="small text-muted"><span class="ponto-status" style="background: <?= e($c['cor']) ?>"></span> <?= e($c['nome']) ?></div>
+                        <div class="small text-muted"><?= marcaLogo($c['logo'], $c['cor']) ?> <?= e($c['nome']) ?></div>
                         <div class="fw-semibold text-num <?= $c['saldo'] < 0 ? 'valor-negativo' : '' ?>"><?= formatMoney($c['saldo']) ?></div>
                     </a>
                 <?php endforeach; ?>
             </div>
         </div></div></div>
     </div>
+</div>
+
+<div class="secao">
+    <div class="secao-titulo"><i class="bi bi-safe"></i> Evolução do patrimônio</div>
+    <div class="card"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Fim do mês</th><th class="text-end">Em conta</th><th class="text-end">Repasses</th><th class="text-end">A receber</th><th class="text-end">Despesas em aberto</th><th class="text-end">Patrimônio</th><th class="text-end">Variação</th></tr></thead>
+        <tbody>
+        <?php foreach ($evolucao as $i => $p): $var = $i ? $p['total'] - $evolucao[$i - 1]['total'] : null; ?>
+            <tr class="<?= $p['rotulo'] === 'Hoje' ? 'fw-semibold' : '' ?>">
+                <td><?= e($p['rotulo']) ?> <span class="text-muted small"><?= formatDate($p['data']) ?></span></td>
+                <td class="text-end text-num"><?= formatMoney($p['saldo']) ?></td>
+                <td class="text-end text-num"><?= formatMoney($p['repasses']) ?></td>
+                <td class="text-end text-num"><?= formatMoney($p['receber']) ?></td>
+                <td class="text-end text-num valor-negativo"><?= formatMoney($p['despesas']) ?></td>
+                <td class="text-end text-num fw-semibold"><?= formatMoney($p['total']) ?></td>
+                <td class="text-end text-num <?= $var === null ? '' : ($var < 0 ? 'valor-negativo' : 'valor-positivo') ?>"><?= $var === null ? '-' : ($var >= 0 ? '+' : '−') . formatMoney(abs($var)) ?></td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table></div></div>
+    <div class="form-text">Patrimônio = em conta + repasses a clientes + títulos a receber − contas e faturas em aberto, remontado pelas datas de cada lançamento. A variação inclui o ganho do mês, o que entrou ou saiu de capital e as despesas pagas.</div>
 </div>
 
 <div class="secao">
@@ -182,7 +217,7 @@ require __DIR__ . '/../includes/layout_header.php';
             <?php foreach ($serieGanhos as $m): ?><tr><td><?= e(nomeMes($m['mes'])) ?><?= $m['parcial'] ? ' <span class="text-muted">(até hoje)</span>' : '' ?></td><td class="text-end text-num"><?= formatMoney($m['total']) ?></td><td class="text-end"><?= $m['operacoes'] ?: '-' ?></td><td class="text-end text-num"><?= $m['bruto'] > 0 ? formatMoney($m['bruto']) : '-' ?></td></tr><?php endforeach; ?>
             <?php foreach ($projecao['meses'] as $m): ?><tr class="text-muted"><td><?= e(nomeMes($m['mes'])) ?> (projeção)</td><td class="text-end text-num"><?= formatMoney($m['total']) ?></td><td></td><td></td></tr><?php endforeach; ?>
             </tbody></table></details>
-        <div class="form-text mt-1">Ganho = deságio + juros dos repasses + juros/multa por atraso + renegociações + arredondamentos. Projeção pela tendência dos últimos <?= max(1, $projecao['base_meses']) ?> mês(es) fechados (o mês atual ainda está em andamento); é uma estimativa.</div>
+        <div class="form-text mt-1">Ganho = deságio + juros dos repasses + juros/multa por atraso + renegociações + arredondamentos + rendimento das contas. Não desconta despesas. Projeção pela tendência dos últimos <?= max(1, $projecao['base_meses']) ?> mês(es) fechados (o mês atual ainda está em andamento); é uma estimativa.</div>
     </div></div>
 </div>
 <style>

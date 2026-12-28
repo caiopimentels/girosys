@@ -18,10 +18,6 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body modal-detalhe-corpo"></div>
-            <div class="modal-footer py-2 justify-content-between">
-                <a href="#" class="small modal-detalhe-tela-cheia" target="_blank"><i class="bi bi-box-arrow-up-right"></i> Abrir em tela cheia</a>
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Fechar</button>
-            </div>
         </div>
     </div>
 </div>

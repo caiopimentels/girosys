@@ -61,7 +61,7 @@ $stmt->execute([$deSql]);
 $saldoAnterior = $saldoInicialContas + (float) $stmt->fetchColumn();
 
 $stmt = $pdo->prepare(
-    "SELECT m.*, c.nome AS conta_nome, c.cor AS conta_cor FROM movimentacoes m JOIN contas_bancarias c ON c.id = m.conta_id
+    "SELECT m.*, c.nome AS conta_nome, c.cor AS conta_cor, c.logo AS conta_logo FROM movimentacoes m JOIN contas_bancarias c ON c.id = m.conta_id
      WHERE m.data BETWEEN ? AND ? {$filtroConta} " . ($contaId ? '' : 'AND c.ativo = 1') . '
      ORDER BY m.data, m.id'
 );
@@ -77,6 +77,7 @@ $linkOrigem = [
     'operacao' => fn ($id) => '/operacoes/ver.php?id=' . $id,
     'adiantamento' => fn ($id) => '/adiantamentos/listar.php#a' . $id,
     'fatura' => fn ($id) => '/cartoes/fatura.php?id=' . $id,
+    'rendimento' => fn ($id) => '/contas/form.php?id=' . $id . '#rendimento',
 ];
 
 $pageTitle = $contaId ? 'Extrato · ' . ($contasPorId[$contaId]['nome'] ?? '') : 'Extrato · todas as contas';
@@ -118,7 +119,7 @@ require __DIR__ . '/../../includes/layout_header.php';
             <?php $saldo = $saldoAnterior; foreach ($movimentos as $m): $saldo += $m['tipo'] === 'entrada' ? $m['valor'] : -$m['valor']; ?>
                 <tr>
                     <td class="text-num"><?= formatDate($m['data']) ?></td>
-                    <?php if (!$contaId): ?><td><span class="ponto-status" style="background: <?= e($m['conta_cor']) ?>"></span> <?= e($m['conta_nome']) ?></td><?php endif; ?>
+                    <?php if (!$contaId): ?><td><?= marcaLogo($m['conta_logo'], $m['conta_cor']) ?> <?= e($m['conta_nome']) ?></td><?php endif; ?>
                     <td>
                         <?php if (isset($linkOrigem[$m['origem']]) && $m['origem_id']): ?>
                             <a href="<?= e($linkOrigem[$m['origem']]((int) $m['origem_id'])) ?>" class="text-reset"><?= e($m['descricao']) ?></a>

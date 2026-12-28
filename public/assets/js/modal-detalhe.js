@@ -27,7 +27,6 @@
     window.abrirDetalhe = function (url) {
         el.querySelector('.modal-detalhe-titulo').textContent = 'Carregando...';
         el.querySelector('.modal-detalhe-subtitulo').textContent = '';
-        el.querySelector('.modal-detalhe-tela-cheia').href = url;
         corpo.innerHTML = '<div class="text-center text-muted py-5"><div class="spinner-border spinner-border-sm"></div></div>';
         modal.show();
         fetch(url + (url.includes('?') ? '&' : '?') + 'modal=1')

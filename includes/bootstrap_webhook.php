@@ -12,6 +12,7 @@ require_once __DIR__ . '/smtp_mailer.php';
 require_once __DIR__ . '/integracao_bancaria.php';
 require_once __DIR__ . '/inter.php';
 require_once __DIR__ . '/cheques_extrato.php';
+require_once __DIR__ . '/rendimento.php';
 
 // Sem ninguém logado: o que acontece aqui fica na auditoria como "Sistema".
 function usuarioAtualId(): ?int

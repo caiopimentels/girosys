@@ -33,7 +33,7 @@ require __DIR__ . '/../../includes/abas_configuracoes.php';
             <?php endif; ?>
             <?php foreach ($contas as $c): $inter = contaTemInter($c); $falta = $inter ? pendenciasInter($c) : []; ?>
                 <tr class="<?= $c['ativo'] ? '' : 'opacity-50' ?>">
-                    <td><span class="d-inline-block rounded-circle me-1" style="width: 10px; height: 10px; background: <?= e($c['cor']) ?>;"></span>
+                    <td><?= marcaLogo($c['logo'], $c['cor']) ?>
                         <a href="/contas/form.php?id=<?= (int) $c['id'] ?>" class="fw-semibold"><?= e($c['nome']) ?></a><?= $c['ativo'] ? '' : ' <span class="badge text-bg-secondary">inativa</span>' ?></td>
                     <td><?= e($c['banco'] ?: '-') ?></td>
                     <td>

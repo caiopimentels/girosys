@@ -473,3 +473,43 @@ function opcoesContaSaida(PDO $pdo, string $selecionada = ''): string
     }
     return $html . '<option value="sem"' . ($selecionada === 'sem' ? ' selected' : '') . '>Não movimentar conta (lançamento antigo)</option>';
 }
+
+/**
+ * Guarda a imagem enviada no campo $campo (logo de cartão/banco) em
+ * /assets/img/logos e devolve o caminho público; null se não veio arquivo.
+ * Lança InvalidArgumentException se o arquivo não servir.
+ */
+function salvarLogoEnviada(string $campo, string $prefixo): ?string
+{
+    $f = $_FILES[$campo] ?? null;
+    if (!$f || $f['error'] === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+    if ($f['error'] !== UPLOAD_ERR_OK || $f['size'] > 1024 * 1024) {
+        throw new InvalidArgumentException('Não foi possível enviar a logo (máximo 1 MB).');
+    }
+    $extensoes = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/webp' => 'webp'];
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']);
+    if (!isset($extensoes[$mime])) {
+        throw new InvalidArgumentException('A logo deve ser PNG, JPG ou WEBP.');
+    }
+    // public/assets/img fica fora do git: no servidor precisa ser gravável pelo PHP.
+    $pasta = __DIR__ . '/../public/assets/img/logos';
+    if ($problema = problemaPastaUpload($pasta)) {
+        throw new InvalidArgumentException('Não foi possível salvar a logo. ' . $problema);
+    }
+    $nome = $prefixo . '-' . bin2hex(random_bytes(6)) . '.' . $extensoes[$mime];
+    if (!move_uploaded_file($f['tmp_name'], $pasta . '/' . $nome)) {
+        throw new InvalidArgumentException('Não foi possível salvar a logo.');
+    }
+    return '/assets/img/logos/' . $nome;
+}
+
+/** Logo (cartão/banco) pequena ao lado do nome; sem logo, a bolinha da cor (ou nada). */
+function marcaLogo(?string $logo, ?string $cor = null, string $classe = ''): string
+{
+    if ($logo) {
+        return '<img src="' . e($logo) . '" alt="" class="logo-marca ' . e($classe) . '">';
+    }
+    return $cor ? '<span class="ponto-status" style="background: ' . e($cor) . '"></span>' : '';
+}

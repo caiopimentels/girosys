@@ -95,7 +95,7 @@ $corUso = fn (float $pct) => $pct >= 90 ? 'bg-danger' : ($pct >= 70 ? 'bg-warnin
                 <?php foreach ($cartoes as $c): ?>
                     <?php $atual = $faturas[$c['id']][$mesAtual] ?? null; $usado = max(0, (float) $c['comprometido']); $pct = $c['limite'] > 0 ? $usado / $c['limite'] * 100 : null; ?>
                     <tr class="<?= $c['ativo'] ? '' : 'opacity-50' ?>">
-                        <td class="fw-semibold"><i class="bi bi-credit-card text-muted"></i> <?= e($c['nome']) ?><?= $c['ativo'] ? '' : ' <span class="badge text-bg-secondary">Inativo</span>' ?><?= $c['bandeira'] ? '<div class="small text-muted fw-normal">' . e($c['bandeira']) . '</div>' : '' ?></td>
+                        <td class="fw-semibold"><?= marcaLogo($c['logo']) ?: '<i class="bi bi-credit-card text-muted"></i>' ?> <?= e($c['nome']) ?><?= $c['ativo'] ? '' : ' <span class="badge text-bg-secondary">Inativo</span>' ?><?= $c['bandeira'] ? '<div class="small text-muted fw-normal">' . e($c['bandeira']) . '</div>' : '' ?></td>
                         <td class="small text-muted">dia <?= (int) $c['dia_fechamento'] ?> / dia <?= (int) $c['dia_vencimento'] ?></td>
                         <td class="text-end text-num">
                             <?php if ($atual && $atual['total'] > 0): ?><a href="#" class="text-reset" onclick="event.preventDefault(); abrirDetalhe('/cartoes/fatura.php?id=<?= (int) $atual['id'] ?>')"><?= formatMoney($atual['total']) ?></a> <?= $atual['status'] === 'paga' ? '<i class="bi bi-check-circle-fill valor-positivo" title="Paga"></i>' : '' ?>

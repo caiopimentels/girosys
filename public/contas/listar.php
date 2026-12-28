@@ -65,6 +65,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                 <div class="card h-100 conta-saldo <?= $c['ativo'] ? '' : 'opacity-50' ?>" style="--cor-conta: <?= e($c['cor']) ?>">
                     <div class="card-body">
                         <div class="d-flex align-items-start gap-2">
+                            <?= marcaLogo($c['logo'], null, 'media') ?>
                             <div>
                                 <div class="fw-semibold"><?= e($c['nome']) ?> <?= $c['ativo'] ? '' : '<span class="badge text-bg-secondary">Inativa</span>' ?></div>
                                 <?php if ($c['banco']): ?><div class="small text-muted"><?= e($c['banco']) ?></div><?php endif; ?>

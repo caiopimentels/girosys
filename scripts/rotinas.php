@@ -10,6 +10,7 @@
 //   (a passada "boletos" também lê o extrato e baixa os cheques, no horário
 //    de cheques de cada conta — padrão 09:00)
 //   php scripts/rotinas.php cheques-agora  → lê o extrato e trata os cheques, já
+//   (e lança o rendimento das contas que rendem, ex.: 120% do CDI)
 //
 // Não precisa de cron próprio: o despertador único da integração bancária
 // (/var/www/integracao_bancaria/rotinas.php) chama scripts/rotinas_banco.php a cada 5 minutos.
@@ -31,6 +32,10 @@ switch ($argv[1] ?? '') {
         if (($argv[1] ?? '') === 'boletos') {
             foreach (chequesAutomaticos($pdo) as $conta => $resumo) {
                 echo date('Y-m-d H:i:s') . " {$conta} (cheques): {$resumo}\n";
+            }
+            // E o rendimento das contas que rendem (CDI do Banco Central).
+            foreach (processarRendimentos($pdo) as $conta => $total) {
+                echo date('Y-m-d H:i:s') . " {$conta} (rendimento): " . formatMoney($total) . "\n";
             }
         }
         break;

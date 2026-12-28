@@ -177,8 +177,8 @@ html[data-bs-theme="dark"] .barra-selecao .btn-acao { background: rgba(0, 0, 0, 
 .caixa-receber { border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 4%, var(--surface)); border-radius: 14px; }
 .caixa-receber-titulo { font-weight: 650; font-size: 1rem; margin-bottom: .85rem; display: flex; align-items: center; gap: .5rem; }
 .caixa-receber-titulo i { color: var(--accent); }
-.abas-acao-titulo { display: flex; flex-wrap: wrap; gap: .4rem; }
-.abas-acao-titulo .pilula { height: 36px; font-size: .84rem; }
+.abas-acao-titulo { display: flex; gap: .35rem; overflow-x: auto; scrollbar-width: none; }
+.abas-acao-titulo .pilula { height: 36px; font-size: .84rem; flex: 1 0 auto; justify-content: center; white-space: nowrap; }
 .abas-acao-titulo .pilula.ativa { background: var(--accent); border-color: var(--accent); color: #fff; }
 .abas-acao-titulo .pilula.ativa i { color: #fff !important; }
 
@@ -477,3 +477,8 @@ html[data-bs-theme="dark"] { --cor-receita: #3987e5; --cor-despesa: #d95926; }
 #corpo-adiantamentos .quitar-resto { display: flex; gap: .3rem; align-items: center; margin-top: .3rem; font-size: .75rem; color: var(--bs-secondary-color); white-space: nowrap; cursor: pointer; }
 #corpo-adiantamentos .quitar-resto[hidden] { display: none; }
 #corpo-adiantamentos .quitar-resto .form-check-input { margin: 0; flex: none; }
+
+/* Logo pequena de cartão/banco ao lado do nome. */
+.logo-marca { width: 22px; height: 22px; object-fit: contain; border-radius: 5px; vertical-align: -6px; background: #fff; flex: none; }
+.logo-marca.media { width: 32px; height: 32px; border-radius: 7px; vertical-align: middle; }
+.logo-marca.grande { width: 56px; height: 56px; border-radius: 10px; border: 1px solid var(--border); padding: 3px; }
