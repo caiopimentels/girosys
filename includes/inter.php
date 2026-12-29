@@ -808,6 +808,22 @@ function testarApiInter(PDO $pdo, array $conta): array
         } catch (Throwable $e) {
             $passos[] = ['Leitura do extrato', false, $e->getMessage() . ' Se esta conta não vai baixar cheques nem boletos de depósito, desmarque essas opções.'];
         }
+        if ((int) ($conta['inter_cheques'] ?? 1) !== 1) {
+            return;
+        }
+        // Saldo: o bloqueado em cheque é o que diz quando o depósito compensou.
+        $r = interChamarApi(contaParaIntegracao($conta), 'GET', '/banking/v2/saldo', null, contextoInter($pdo, $conta, 'extrato'));
+        if (!$r['ok']) {
+            $passos[] = ['Consulta do saldo', false, ($r['mensagem'] ?: 'HTTP ' . $r['status']) . ' — sem o saldo, os cheques depositados ficam aguardando compensação e não baixam. Marque "Consultar extrato e saldo" na integração do Inter.'];
+        } elseif (!is_numeric($r['resposta']['bloqueadoCheque'] ?? null)) {
+            $passos[] = ['Consulta do saldo', false, 'O Inter respondeu sem o campo bloqueadoCheque: os cheques depositados não conseguem ser dados como compensados.'];
+        } else {
+            $stmt = $pdo->prepare("SELECT COUNT(*), COALESCE(SUM(valor), 0) FROM extrato_cheques WHERE conta_id = ? AND situacao = 'compensando'");
+            $stmt->execute([$conta['id']]);
+            [$qtd, $soma] = $stmt->fetch(PDO::FETCH_NUM);
+            $passos[] = ['Consulta do saldo', true, 'Permissão OK · bloqueado em cheque no Inter: ' . formatMoney((float) $r['resposta']['bloqueadoCheque'])
+                . ' · no sistema, ' . (int) $qtd . ' depósito(s) aguardando compensação (' . formatMoney((float) $soma) . ').'];
+        }
     };
 
     if ($soExtrato) {
