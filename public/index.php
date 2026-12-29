@@ -49,9 +49,6 @@ $faturasAberto = (float) $pdo->query(
 )->fetchColumn();
 $receberAberto = (float) $receber['pendente'] + (float) $receber['devolvido'];
 $patrimonio = round($saldoGlobal + $adiantadoAberto + $receberAberto - $pagarAberto - $faturasAberto, 2);
-$lucroMes = (float) $pdo->query(
-    "SELECT COALESCE(SUM(total_juros + juros_emprestimo), 0) FROM operacoes WHERE data_base BETWEEN DATE_FORMAT(CURDATE(), '%Y-%m-01') AND LAST_DAY(CURDATE())"
-)->fetchColumn();
 
 $stmt = $pdo->prepare(
     "SELECT r.*, e.nome AS emitente_nome, c.nome AS conta_nome FROM contas_receber r
@@ -75,24 +72,9 @@ $proxPagar = $stmt->fetchAll();
 $compromissos = compromissosCartao($pdo, 6);
 
 // Crescimento: ganho mês a mês (mesma conta do relatório de rentabilidade) e projeção pela tendência.
-$serieGanhos = serieGanhosMensais($pdo, 12);
-$projecao = projecaoGanhos($serieGanhos, 6);
-$ganho12 = array_sum(array_column($serieGanhos, 'total'));
-$ganhoMes = (float) end($serieGanhos)['total'];
-
-// Evolução do patrimônio: fim de cada um dos últimos 5 meses fechados + hoje.
-$evolucao = [];
-for ($i = 5; $i >= 1; $i--) {
-    $fim = date('Y-m-t', strtotime("-{$i} months", strtotime(date('Y-m-01'))));
-    $evolucao[] = patrimonioEm($pdo, $fim) + ['rotulo' => nomeMes(substr($fim, 0, 7))];
-}
-$evolucao[] = ['data' => $hoje, 'rotulo' => 'Hoje', 'saldo' => round($saldoGlobal, 2), 'repasses' => round($adiantadoAberto, 2), 'receber' => round($receberAberto, 2),
-    'despesas' => round($pagarAberto + $faturasAberto, 2), 'total' => $patrimonio];
-// Some com os meses do começo em que ainda não havia nada.
-while (count($evolucao) > 1 && abs($evolucao[0]['total']) < 0.01 && abs($evolucao[0]['saldo']) < 0.01) {
-    array_shift($evolucao);
-}
-$ganhoProj = array_sum(array_column($projecao['meses'], 'total'));
+$serieGanhos = serieGanhosMensais($pdo, 3);
+$resultado3 = array_sum(array_column($serieGanhos, 'total'));
+$mesAtual = end($serieGanhos);
 
 // Fluxo projetado: entradas pela reputação de quem paga x saídas, de 10 em 10 dias.
 $fluxo = fluxoProjetado($pdo, 90, 1); // dia a dia; o gráfico agrupa conforme o horizonte escolhido
@@ -157,9 +139,9 @@ require __DIR__ . '/../includes/layout_header.php';
             <div class="small text-muted"><a href="/adiantamentos/listar.php">ver por cliente</a></div>
         </div></div></div>
         <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body">
-            <div class="kpi-rotulo">Ganho no mês</div>
-            <div class="kpi-valor valor-positivo"><?= formatMoney($ganhoMes) ?></div>
-            <div class="small text-muted">operações <?= formatMoney($lucroMes) ?><?= abs($ganhoMes - $lucroMes) >= 0.01 ? ' · atraso, renegociação e outros ' . formatMoney($ganhoMes - $lucroMes) : '' ?> · <a href="/relatorios/rentabilidade.php">detalhar</a></div>
+            <div class="kpi-rotulo">Resultado do mês</div>
+            <div class="kpi-valor <?= $mesAtual['total'] < 0 ? 'valor-negativo' : 'valor-positivo' ?>"><?= formatMoney($mesAtual['total']) ?></div>
+            <div class="small text-muted">ganhos <?= formatMoney($mesAtual['ganho']) ?> − despesas pagas <?= formatMoney($mesAtual['despesas']) ?> · <a href="/relatorios/rentabilidade.php">detalhar</a></div>
         </div></div></div>
         <div class="col-12 col-lg-6"><div class="card h-100"><div class="card-body">
             <div class="kpi-rotulo mb-2">Saldo por conta</div>
@@ -177,47 +159,18 @@ require __DIR__ . '/../includes/layout_header.php';
 </div>
 
 <div class="secao">
-    <div class="secao-titulo"><i class="bi bi-safe"></i> Evolução do patrimônio</div>
-    <div class="card"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
-        <thead><tr><th>Fim do mês</th><th class="text-end">Em conta</th><th class="text-end">Repasses</th><th class="text-end">A receber</th><th class="text-end">Despesas em aberto</th><th class="text-end">Patrimônio</th><th class="text-end">Variação</th></tr></thead>
-        <tbody>
-        <?php foreach ($evolucao as $i => $p): $var = $i ? $p['total'] - $evolucao[$i - 1]['total'] : null; ?>
-            <tr class="<?= $p['rotulo'] === 'Hoje' ? 'fw-semibold' : '' ?>">
-                <td><?= e($p['rotulo']) ?> <span class="text-muted small"><?= formatDate($p['data']) ?></span></td>
-                <td class="text-end text-num"><?= formatMoney($p['saldo']) ?></td>
-                <td class="text-end text-num"><?= formatMoney($p['repasses']) ?></td>
-                <td class="text-end text-num"><?= formatMoney($p['receber']) ?></td>
-                <td class="text-end text-num valor-negativo"><?= formatMoney($p['despesas']) ?></td>
-                <td class="text-end text-num fw-semibold"><?= formatMoney($p['total']) ?></td>
-                <td class="text-end text-num <?= $var === null ? '' : ($var < 0 ? 'valor-negativo' : 'valor-positivo') ?>"><?= $var === null ? '-' : ($var >= 0 ? '+' : '−') . formatMoney(abs($var)) ?></td>
-            </tr>
-        <?php endforeach; ?>
-        </tbody>
-    </table></div></div>
-    <div class="form-text">Patrimônio = em conta + repasses a clientes + títulos a receber − contas e faturas em aberto, remontado pelas datas de cada lançamento. A variação inclui o ganho do mês, o que entrou ou saiu de capital e as despesas pagas.</div>
-</div>
-
-<div class="secao">
-    <div class="secao-titulo"><i class="bi bi-bar-chart-line"></i> Crescimento: ganho por mês
+    <div class="secao-titulo"><i class="bi bi-bar-chart-line"></i> Crescimento: resultado por mês
         <a href="/relatorios/rentabilidade.php" class="btn btn-sm btn-outline-secondary ms-auto">Rentabilidade</a></div>
     <div class="card"><div class="card-body">
         <div class="d-flex flex-wrap gap-4 mb-2 small">
-            <div><div class="text-muted">Ganho nos últimos 12 meses</div><div class="fw-semibold fs-5 text-num"><?= formatMoney($ganho12) ?></div></div>
-            <div><div class="text-muted">Projeção dos próximos 6 meses</div><div class="fw-semibold fs-5 text-num"><?= formatMoney($ganhoProj) ?></div></div>
-            <div><div class="text-muted">Tendência</div><div class="fw-semibold fs-5 text-num"><?= $projecao['base_meses'] >= 3 ? ($projecao['inclinacao'] >= 0 ? '+' : '−') . formatMoney(abs($projecao['inclinacao'])) . ' <span class="small fw-normal text-muted">por mês</span>' : '<span class="small fw-normal text-muted">poucos meses de dados</span>' ?></div></div>
+            <div><div class="text-muted">Resultado nos últimos 3 meses</div><div class="fw-semibold fs-5 text-num <?= $resultado3 < 0 ? 'valor-negativo' : '' ?>"><?= formatMoney($resultado3) ?></div></div>
             <div class="ms-auto d-flex align-items-end gap-3 text-muted">
                 <span><span class="legenda-barra"></span> Realizado</span>
                 <span><span class="legenda-barra" style="opacity: .55"></span> Mês atual (até hoje)</span>
-                <span><span class="legenda-barra projetada"></span> Projeção</span>
             </div>
         </div>
-        <div id="grafico-crescimento" class="grafico-crescimento" role="img" aria-label="Ganho por mês nos últimos 12 meses e projeção dos próximos 6"></div>
-        <details class="small mt-2"><summary class="text-muted">Ver em tabela</summary>
-            <table class="table table-sm mt-2 mb-0"><thead><tr><th>Mês</th><th class="text-end">Ganho</th><th class="text-end">Operações</th><th class="text-end">Títulos descontados</th></tr></thead><tbody>
-            <?php foreach ($serieGanhos as $m): ?><tr><td><?= e(nomeMes($m['mes'])) ?><?= $m['parcial'] ? ' <span class="text-muted">(até hoje)</span>' : '' ?></td><td class="text-end text-num"><?= formatMoney($m['total']) ?></td><td class="text-end"><?= $m['operacoes'] ?: '-' ?></td><td class="text-end text-num"><?= $m['bruto'] > 0 ? formatMoney($m['bruto']) : '-' ?></td></tr><?php endforeach; ?>
-            <?php foreach ($projecao['meses'] as $m): ?><tr class="text-muted"><td><?= e(nomeMes($m['mes'])) ?> (projeção)</td><td class="text-end text-num"><?= formatMoney($m['total']) ?></td><td></td><td></td></tr><?php endforeach; ?>
-            </tbody></table></details>
-        <div class="form-text mt-1">Ganho = deságio + juros dos repasses + juros/multa por atraso + renegociações + arredondamentos + rendimento das contas. Não desconta despesas. Projeção pela tendência dos últimos <?= max(1, $projecao['base_meses']) ?> mês(es) fechados (o mês atual ainda está em andamento); é uma estimativa.</div>
+        <div id="grafico-crescimento" class="grafico-crescimento" role="img" aria-label="Resultado por mês nos últimos 3 meses"></div>
+        <div class="form-text mt-1">Resultado = ganhos (deságio, juros dos repasses, juros/multa por atraso, renegociações, arredondamentos e rendimento das contas) − despesas pagas no mês (contas a pagar e faturas de cartão; o pagamento a cliente das operações não entra). O mês atual ainda está em andamento.</div>
     </div></div>
 </div>
 <style>
@@ -227,25 +180,22 @@ require __DIR__ . '/../includes/layout_header.php';
     .grafico-crescimento .alvo { cursor: default; outline: none; }
     .grafico-crescimento .barra { fill: var(--accent); }
     .grafico-crescimento .barra.parcial { fill: var(--accent); opacity: .55; }
-    .grafico-crescimento .barra.projetada { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; }
+    .grafico-crescimento .barra.negativa { fill: var(--danger, #dc2626); }
     .grafico-crescimento .alvo:hover + .barra, .grafico-crescimento .alvo:focus + .barra { filter: brightness(1.12); }
     .grafico-crescimento .grade { stroke: var(--border); stroke-width: 1; }
     .grafico-crescimento .eixo { fill: var(--text-muted); font-size: 11px; }
     .grafico-crescimento .rotulo { fill: var(--text); font-size: 11px; font-weight: 600; }
-    .grafico-crescimento .divisa { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 2 3; }
     .grafico-dica { position: absolute; pointer-events: none; background: var(--surface, #fff); border: 1px solid var(--border); border-radius: 8px; padding: .4rem .6rem; font-size: .8rem; box-shadow: 0 4px 14px rgba(0,0,0,.08); white-space: nowrap; transform: translate(-50%, -100%); z-index: 5; }
     .grafico-dica strong { display: block; font-size: .95rem; }
     .legenda-barra { display: inline-block; width: 12px; height: 10px; border-radius: 2px; background: var(--accent); vertical-align: middle; }
-    .legenda-barra.projetada { background: var(--accent-soft); border: 1.5px dashed var(--accent); }
 </style>
 <script>
 (function () {
-    const real = <?= json_encode(array_map(fn ($m) => ['mes' => $m['mes'], 'nome' => nomeMes($m['mes']), 'valor' => $m['total'], 'ops' => $m['operacoes'], 'parcial' => $m['parcial']], $serieGanhos), JSON_HEX_TAG | JSON_UNESCAPED_UNICODE) ?>;
-    const proj = <?= json_encode(array_map(fn ($m) => ['mes' => $m['mes'], 'nome' => nomeMes($m['mes']), 'valor' => $m['total'], 'projetada' => true], $projecao['meses']), JSON_HEX_TAG | JSON_UNESCAPED_UNICODE) ?>;
-    const dados = [...real, ...proj];
+    const real = <?= json_encode(array_map(fn ($m) => ['mes' => $m['mes'], 'nome' => nomeMes($m['mes']), 'valor' => $m['total'], 'ganho' => $m['ganho'], 'despesas' => $m['despesas'], 'ops' => $m['operacoes'], 'parcial' => $m['parcial']], $serieGanhos), JSON_HEX_TAG | JSON_UNESCAPED_UNICODE) ?>;
+    const dados = real;
     const box = document.getElementById('grafico-crescimento');
     const reais = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-    const curto = (v) => v === 0 ? 'R$ 0' : v >= 1000 ? 'R$ ' + (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : reais(v);
+    const curto = (v) => v === 0 ? 'R$ 0' : Math.abs(v) >= 1000 ? (v < 0 ? '−' : '') + 'R$ ' + (Math.abs(v) / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : reais(v);
     const mesCurto = (m) => ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][Number(m.slice(5)) - 1] + '/' + m.slice(2, 4);
     const NS = 'http://www.w3.org/2000/svg';
     const el = (tag, attrs, pai) => { const n = document.createElementNS(NS, tag); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); pai.appendChild(n); return n; };
@@ -255,41 +205,42 @@ require __DIR__ . '/../includes/layout_header.php';
         const W = box.clientWidth, H = box.clientHeight, esq = 64, dir = 8, topo = 18, base = 26;
         const svg = el('svg', { viewBox: `0 0 ${W} ${H}` }, box);
         const max = Math.max(1, ...dados.map((d) => d.valor));
-        // Escala "redonda" para a grade.
-        const passo = Math.pow(10, Math.floor(Math.log10(max))) * ([1, 2, 2.5, 5, 10].find((f) => f * Math.pow(10, Math.floor(Math.log10(max))) * 4 >= max) || 10);
-        const teto = Math.ceil(max / passo) * passo;
-        const y = (v) => topo + (H - topo - base) * (1 - v / teto);
-        for (let v = 0; v <= teto + 0.001; v += passo) {
+        const min = Math.min(0, ...dados.map((d) => d.valor));
+        // Escala "redonda" para a grade (com parte negativa quando algum mês fechou no vermelho).
+        const amp = max - min;
+        const passo = Math.pow(10, Math.floor(Math.log10(amp))) * ([1, 2, 2.5, 5, 10].find((f) => f * Math.pow(10, Math.floor(Math.log10(amp))) * 4 >= amp) || 10);
+        const teto = Math.ceil(max / passo) * passo, piso = Math.floor(min / passo) * passo;
+        const y = (v) => topo + (H - topo - base) * (teto - v) / (teto - piso);
+        for (let v = piso; v <= teto + 0.001; v += passo) {
             el('line', { class: 'grade', x1: esq, x2: W - dir, y1: y(v), y2: y(v) }, svg);
             el('text', { class: 'eixo', x: esq - 8, y: y(v) + 4, 'text-anchor': 'end' }, svg).textContent = curto(v);
         }
         const larg = (W - esq - dir) / dados.length;
-        const bw = Math.max(6, Math.min(36, larg * 0.62));
+        const bw = Math.max(6, Math.min(56, larg * 0.4));
         const dica = document.createElement('div'); dica.className = 'grafico-dica'; dica.hidden = true; box.appendChild(dica);
-        let maiorReal = real.reduce((a, d, i) => (d.valor > real[a].valor ? i : a), 0);
         dados.forEach((d, i) => {
             const cx = esq + larg * i + larg / 2;
-            const h = Math.max(d.valor > 0 ? 2 : 0, y(0) - y(d.valor));
+            const h = Math.max(d.valor !== 0 ? 2 : 0, Math.abs(y(0) - y(d.valor)));
+            const s = d.valor < 0 ? -1 : 1; // barra para baixo quando negativo; ponta arredondada na extremidade do valor
             // Alvo transparente da altura toda: o mouse não precisa acertar a barra.
             const alvo = el('rect', { class: 'alvo', x: cx - larg / 2, y: topo, width: larg, height: H - topo - base, fill: 'transparent', tabindex: 0 }, svg);
-            el('path', { class: 'barra' + (d.projetada ? ' projetada' : d.parcial ? ' parcial' : ''),
-                d: h > 0 ? `M${cx - bw / 2},${y(0)} V${y(0) - h + 4} Q${cx - bw / 2},${y(0) - h} ${cx - bw / 2 + 4},${y(0) - h} H${cx + bw / 2 - 4} Q${cx + bw / 2},${y(0) - h} ${cx + bw / 2},${y(0) - h + 4} V${y(0)} Z` : '' }, svg);
-            if (i % (larg < 34 ? 2 : 1) === 0 || i === dados.length - 1) el('text', { class: 'eixo', x: cx, y: H - 8, 'text-anchor': 'middle' }, svg).textContent = mesCurto(d.mes);
+            const p = y(0) - s * h, r = Math.min(4, h);
+            el('path', { class: 'barra' + (d.parcial ? ' parcial' : '') + (d.valor < 0 ? ' negativa' : ''),
+                d: h > 0 ? `M${cx - bw / 2},${y(0)} V${p + s * r} Q${cx - bw / 2},${p} ${cx - bw / 2 + r},${p} H${cx + bw / 2 - r} Q${cx + bw / 2},${p} ${cx + bw / 2},${p + s * r} V${y(0)} Z` : '' }, svg);
+            el('text', { class: 'eixo', x: cx, y: H - 8, 'text-anchor': 'middle' }, svg).textContent = mesCurto(d.mes);
+            const yRotulo = d.valor < 0 ? y(d.valor) + 14 : y(d.valor) - 6;
             // Rótulo só no maior mês realizado e no último projetado.
-            if ((!d.projetada && i === maiorReal && d.valor > 0) || i === dados.length - 1) el('text', { class: 'rotulo', x: cx, y: y(d.valor) - 6, 'text-anchor': 'middle' }, svg).textContent = curto(d.valor);
+            el('text', { class: 'rotulo', x: cx, y: yRotulo, 'text-anchor': 'middle' }, svg).textContent = curto(d.valor);
             const mostrar = () => {
                 dica.replaceChildren();
                 const v = document.createElement('strong'); v.textContent = reais(d.valor); dica.appendChild(v);
-                dica.appendChild(document.createTextNode(d.nome + (d.projetada ? ' · projeção' : d.parcial ? ' · até hoje' : '') + (d.ops ? ' · ' + d.ops + ' operação(ões)' : '')));
-                dica.hidden = false; dica.style.left = cx + 'px'; dica.style.top = (y(d.valor) - 8) + 'px';
+                dica.appendChild(document.createTextNode(d.nome + (d.parcial ? ' · até hoje' : '') + (d.ops ? ' · ' + d.ops + ' operação(ões)' : '')));
+                const det = document.createElement('div'); det.textContent = 'ganhos ' + reais(d.ganho) + ' − despesas ' + reais(d.despesas); dica.appendChild(det);
+                dica.hidden = false; dica.style.left = cx + 'px'; dica.style.top = (Math.min(y(d.valor), y(0)) - 8) + 'px';
             };
             alvo.addEventListener('pointerenter', mostrar); alvo.addEventListener('focus', mostrar);
             alvo.addEventListener('pointerleave', () => (dica.hidden = true)); alvo.addEventListener('blur', () => (dica.hidden = true));
         });
-        // Separa o realizado da projeção.
-        const xs = esq + larg * real.length;
-        el('line', { class: 'divisa', x1: xs, x2: xs, y1: topo - 6, y2: y(0) }, svg);
-        el('text', { class: 'eixo', x: xs + 6, y: topo - 6 }, svg).textContent = 'projeção';
         el('line', { class: 'grade', x1: esq, x2: W - dir, y1: y(0), y2: y(0), style: 'stroke: var(--text-muted)' }, svg);
     }
     desenhar();
