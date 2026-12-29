@@ -728,3 +728,7 @@ ALTER TABLE extrato_cheques
     MODIFY situacao ENUM('baixado','devolvido','conferir','ignorado','conciliado','compensando') NOT NULL,
     ADD COLUMN compensado_em DATE NULL AFTER observacao;
 UPDATE extrato_cheques SET compensado_em = data;
+
+-- 2026-12-29: categoria de levantamento de capital (não entra como despesa)
+ALTER TABLE categorias ADD COLUMN levantamento_capital TINYINT(1) NOT NULL DEFAULT 0 AFTER tipo;
+UPDATE categorias SET levantamento_capital = 1 WHERE nome = 'Cartão de crédito' AND tipo = 'despesa';

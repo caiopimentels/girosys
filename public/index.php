@@ -179,7 +179,7 @@ require __DIR__ . '/../includes/layout_header.php';
             </div>
         </div>
         <div id="grafico-crescimento" class="grafico-crescimento" role="img" aria-label="Patrimônio no fim de cada um dos últimos 3 meses"></div>
-        <div class="form-text mt-1">Patrimônio do mês = patrimônio do mês anterior + lucro − despesas pagas. Lucro = deságio, juros dos repasses, juros/multa por atraso, renegociações, arredondamentos e rendimento das contas; despesas = contas a pagar e faturas de cartão pagas (o pagamento a cliente das operações não entra).</div>
+        <div class="form-text mt-1">Patrimônio do mês = patrimônio do mês anterior + lucro − despesas pagas. Lucro = deságio, juros dos repasses, juros/multa por atraso, renegociações, arredondamentos e rendimento das contas; despesas = contas a pagar e faturas de cartão pagas, só das categorias de despesa (o que é levantamento de capital não entra: é dívida que se devolve; nem o pagamento a cliente das operações).</div>
     </div></div>
 </div>
 <style>

@@ -124,10 +124,20 @@ function agruparGanhos(array $linhas, callable $chave): array
  */
 function despesasPagasPorMes(PDO $pdo, string $de, string $ate): array
 {
+    // Levantamento de capital (categoria marcada) não é despesa: é dívida que já
+    // está no patrimônio; pagar só troca dinheiro por dívida. Fatura: conta só a
+    // parte das compras que são despesa de verdade (proporcional ao pago).
     $stmt = $pdo->prepare(
-        "SELECT DATE_FORMAT(m.data, '%Y-%m') AS mes, SUM(m.valor) FROM movimentacoes m
+        "SELECT DATE_FORMAT(m.data, '%Y-%m') AS mes,
+                SUM(CASE WHEN m.origem = 'pagar' THEN m.valor
+                    ELSE m.valor * COALESCE((SELECT SUM(IF(COALESCE(cat.levantamento_capital, 0) = 1, 0, p.valor)) / NULLIF(SUM(p.valor), 0)
+                        FROM cartao_parcelas p JOIN cartao_compras cc ON cc.id = p.compra_id LEFT JOIN categorias cat ON cat.id = cc.categoria_id
+                        WHERE p.fatura_id = m.origem_id), 1) END)
+         FROM movimentacoes m
          LEFT JOIN contas_pagar cp ON m.origem = 'pagar' AND cp.id = m.origem_id
-         WHERE m.tipo = 'saida' AND m.data BETWEEN ? AND ? AND (m.origem = 'fatura' OR (m.origem = 'pagar' AND cp.operacao_id IS NULL))
+         LEFT JOIN categorias catp ON catp.id = cp.categoria_id
+         WHERE m.tipo = 'saida' AND m.data BETWEEN ? AND ?
+           AND (m.origem = 'fatura' OR (m.origem = 'pagar' AND cp.operacao_id IS NULL AND COALESCE(catp.levantamento_capital, 0) = 0))
          GROUP BY mes"
     );
     $stmt->execute([$de, $ate]);
