@@ -53,12 +53,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!$titulos || abs($soma - (float) $l['valor']) > 0.009) {
                     throw new InvalidArgumentException('Os cheques marcados somam ' . formatMoney($soma) . ', mas o depósito foi de ' . formatMoney($l['valor']) . '.');
                 }
-                foreach ($titulos as $t) {
-                    baixarReceber($pdo, $t, $l['data'], (float) $t['valor'], (int) $l['conta_id']);
+                if (!$l['compensado_em']) {
+                    // Ainda bloqueado no banco: os cheques ficam reservados e baixam quando o saldo mostrar a compensação.
+                    $pdo->prepare("UPDATE extrato_cheques SET situacao = 'compensando', titulos = ?, resolvido_por = ? WHERE id = ?")->execute([implode(',', $ids), usuarioAtualId(), $l['id']]);
+                    registrarAtividade('contas_receber', 'conferencia', 'Depósito do extrato ' . $l['conta_nome'] . ' ' . formatDate($l['data']) . ' ligado a ' . implode(', ', array_map('rotuloChequeExtrato', $titulos)) . ' (aguardando compensação)');
+                    flash('success', count($titulos) . ' cheque(s) ligado(s) ao depósito: baixam quando o banco compensar.');
+                } else {
+                    foreach ($titulos as $t) {
+                        baixarReceber($pdo, $t, $l['compensado_em'], (float) $t['valor'], (int) $l['conta_id']);
+                    }
+                    $pdo->prepare("UPDATE extrato_cheques SET situacao = 'baixado', titulos = ?, resolvido_por = ? WHERE id = ?")->execute([implode(',', $ids), usuarioAtualId(), $l['id']]);
+                    registrarAtividade('contas_receber', 'baixa', 'Cheque(s) compensado(s) no ' . $l['conta_nome'] . ' (extrato, conferido): ' . implode(', ', array_map('rotuloChequeExtrato', $titulos)) . ' em ' . formatDate($l['compensado_em']));
+                    flash('success', count($titulos) . ' cheque(s) baixado(s) em ' . formatDate($l['compensado_em']) . '.');
                 }
-                $pdo->prepare("UPDATE extrato_cheques SET situacao = 'baixado', titulos = ?, resolvido_por = ? WHERE id = ?")->execute([implode(',', $ids), usuarioAtualId(), $l['id']]);
-                registrarAtividade('contas_receber', 'baixa', 'Cheque(s) compensado(s) no ' . $l['conta_nome'] . ' (extrato, conferido): ' . implode(', ', array_map('rotuloChequeExtrato', $titulos)) . ' em ' . formatDate($l['data']));
-                flash('success', count($titulos) . ' cheque(s) baixado(s) em ' . formatDate($l['data']) . '.');
             } elseif ($acao === 'conciliar' && $l['operacao'] === 'C') {
                 // O cheque já tinha sido recebido à mão: só liga o lançamento a ele, sem mexer no título.
                 $buscar->execute([(int) ($_POST['ja_recebido'] ?? 0)]);
@@ -90,15 +97,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($acao === 'devolver' && $l['operacao'] === 'D' && count($ids) === 1) {
                 $buscar->execute([$ids[0]]);
                 $t = $buscar->fetch();
-                if (!$t || $t['tipo'] !== 'cheque' || $t['status'] !== 'recebido') {
-                    throw new InvalidArgumentException('Escolha um cheque recebido.');
+                $aguardando = $t && in_array((int) $t['id'], array_map('intval', array_column(candidatosDevolucaoCheque($pdo, (int) $l['conta_id'], $l['data'], (float) $l['valor']), 'id')), true) && $t['status'] !== 'recebido';
+                if (!$t || $t['tipo'] !== 'cheque' || ($t['status'] !== 'recebido' && !$aguardando)) {
+                    throw new InvalidArgumentException('Escolha um cheque recebido ou aguardando compensação.');
                 }
-                estornarReceber($pdo, $t);
-                $buscar->execute([$t['id']]);
-                devolverReceber($pdo, $buscar->fetch(), $l['data'], 'Devolvido pelo banco (extrato ' . $l['conta_nome'] . ')');
+                devolverChequeExtrato($pdo, $t, $l['data'], $l['conta_nome']);
                 $pdo->prepare("UPDATE extrato_cheques SET situacao = 'devolvido', titulos = ?, resolvido_por = ? WHERE id = ?")->execute([(string) $t['id'], usuarioAtualId(), $l['id']]);
-                registrarAtividade('contas_receber', 'devolucao', 'Cheque devolvido no ' . $l['conta_nome'] . ' (extrato, conferido): ' . rotuloChequeExtrato($t) . ' em ' . formatDate($l['data']) . ' · baixa estornada');
-                flash('warning', 'Cheque marcado como devolvido; a baixa foi estornada.');
+                registrarAtividade('contas_receber', 'devolucao', 'Cheque devolvido no ' . $l['conta_nome'] . ' (extrato, conferido): ' . rotuloChequeExtrato($t) . ' em ' . formatDate($l['data']) . ($aguardando ? ' · voltou antes de compensar' : ' · baixa estornada'));
+                flash('warning', $aguardando ? 'Cheque marcado como devolvido (não tinha compensado).' : 'Cheque marcado como devolvido; a baixa foi estornada.');
             } else {
                 throw new InvalidArgumentException('Escolha ' . ($l['operacao'] === 'C' ? 'os cheques do depósito.' : 'o cheque que voltou.'));
             }
@@ -127,7 +133,8 @@ require __DIR__ . '/../../includes/layout_header.php';
 
 <p class="small text-muted" style="max-width: 900px;">
     Todo dia, no horário de compensação (09:00, em Contas bancárias › Conferir boletos), o sistema lê o extrato das contas do Inter:
-    depósito de cheque com <strong>um só</strong> cheque em aberto do mesmo valor é baixado sozinho; devolução com um só cheque recebido do mesmo valor
+    depósito de cheque com <strong>um só</strong> cheque em aberto do mesmo valor fica <strong>aguardando compensação</strong>
+    e é baixado quando o saldo do Inter mostra que o valor saiu do bloqueio de cheque; devolução com um só cheque recebido do mesmo valor
     estorna a baixa e marca devolvido; cheque que já tinha sido recebido à mão só é <strong>conciliado</strong>.
     <strong>Boleto de depósito</strong>: quando o boleto com o nosso número marcado nos títulos é pago, todos baixam juntos. O que não der para decidir sozinho fica aqui.
 </p>
@@ -253,7 +260,7 @@ require __DIR__ . '/../../includes/layout_header.php';
                     <td><?= $h['operacao'] === 'C' ? 'Depósito' : 'Devolução' ?></td>
                     <td class="text-end text-num"><?= formatMoney($h['valor']) ?></td>
                     <td class="small text-muted"><?= e((string) $h['texto']) ?></td>
-                    <td><?= ['baixado' => '<span class="badge text-bg-success">Baixado</span>', 'devolvido' => '<span class="badge text-bg-danger">Devolvido</span>', 'ignorado' => '<span class="badge text-bg-secondary">Ignorado</span>', 'conciliado' => '<span class="badge text-bg-info">Conciliado</span>'][$h['situacao']] ?? e($h['situacao']) ?><?= $h['observacao'] && $h['situacao'] !== 'ignorado' ? '<div class="small text-muted">' . e($h['observacao']) . '</div>' : '' ?></td>
+                    <td><?= ['baixado' => '<span class="badge text-bg-success">Baixado</span>', 'devolvido' => '<span class="badge text-bg-danger">Devolvido</span>', 'ignorado' => '<span class="badge text-bg-secondary">Ignorado</span>', 'conciliado' => '<span class="badge text-bg-info">Conciliado</span>', 'compensando' => '<span class="badge text-bg-warning">Aguardando compensação</span>'][$h['situacao']] ?? e($h['situacao']) ?><?= $h['observacao'] && $h['situacao'] !== 'ignorado' ? '<div class="small text-muted">' . e($h['observacao']) . '</div>' : '' ?></td>
                     <td class="small"><?php foreach (array_filter(explode(',', (string) $h['titulos'])) as $tid): ?><a href="#" onclick="event.preventDefault(); abrirDetalhe('/receber/baixar.php?id=<?= (int) $tid ?>')">#<?= (int) $tid ?></a> <?php endforeach; ?></td>
                     <td class="small"><?= e($h['usuario_nome'] ?? 'Sistema') ?></td>
                 </tr>

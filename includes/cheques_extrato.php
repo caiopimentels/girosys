@@ -14,6 +14,13 @@
 // (baixa feita à mão) só é conciliado: o título não muda. Cada lançamento é
 // tratado uma vez só (extrato_cheques), então ler o mesmo período de novo não
 // duplica; os que ficaram "para conferir" são tentados de novo a cada leitura.
+// "Cheque recebido" no extrato é só o depósito: o valor fica bloqueado no
+// banco até compensar. O lançamento fica "aguardando compensação" (o cheque
+// continua em aberto) e, a cada leitura, o saldo do Inter diz quanto ainda
+// está bloqueado em cheque (bloqueadoCheque): os depósitos mais novos que
+// cabem nesse valor seguem bloqueados, os outros compensaram e são baixados
+// na data em que o saldo mostrou isso. Devolução ("Cheque devolvido") de um
+// cheque ainda bloqueado só marca devolvido, sem baixa para estornar.
 // Boleto de depósito (um boleto do Inter que junta vários títulos): o nosso
 // número dele fica nos títulos (boleto_deposito); pago, baixa todos juntos.
 
@@ -115,7 +122,8 @@ function candidatosDepositoCheque(PDO $pdo, int $contaId, string $data, float $v
         "SELECT r.*, e.nome AS emitente_nome, cl.nome AS cliente_nome FROM contas_receber r
          LEFT JOIN pessoas e ON e.id = r.emitente_id LEFT JOIN pessoas cl ON cl.id = r.cliente_id
          WHERE r.tipo = 'cheque' AND r.status IN ('pendente', 'devolvido') AND (r.conta_destino_id = ? OR r.conta_destino_id IS NULL)
-           AND r.data_vencimento <= DATE_ADD(?, INTERVAL 5 DAY) AND r.data_vencimento >= DATE_SUB(?, INTERVAL 180 DAY)"
+           AND r.data_vencimento <= DATE_ADD(?, INTERVAL 5 DAY) AND r.data_vencimento >= DATE_SUB(?, INTERVAL 180 DAY)
+           AND NOT EXISTS (SELECT 1 FROM extrato_cheques x WHERE x.situacao = 'compensando' AND FIND_IN_SET(r.id, x.titulos))"
         . ($ate === null ? ' AND ABS(r.valor - ?) < 0.005' : ' AND r.valor <= ? + 0.005')
         . ' ORDER BY ABS(r.valor - ?), r.data_vencimento, r.id LIMIT 60'
     );
@@ -123,18 +131,39 @@ function candidatosDepositoCheque(PDO $pdo, int $contaId, string $data, float $v
     return $stmt->fetchAll();
 }
 
-/** Cheques recebidos que podem ter voltado nesta devolução (mesmo valor, recebidos nesta conta até 45 dias antes). */
+/**
+ * Cheques que podem ter voltado nesta devolução: recebidos nesta conta até 45
+ * dias antes, ou depositados nela e ainda aguardando compensação (mesmo valor).
+ */
 function candidatosDevolucaoCheque(PDO $pdo, int $contaId, string $data, float $valor): array
 {
     $stmt = $pdo->prepare(
         "SELECT r.*, e.nome AS emitente_nome, cl.nome AS cliente_nome FROM contas_receber r
          LEFT JOIN pessoas e ON e.id = r.emitente_id LEFT JOIN pessoas cl ON cl.id = r.cliente_id
-         WHERE r.tipo = 'cheque' AND r.status = 'recebido' AND r.conta_recebimento_id = ? AND ABS(r.valor_recebido - ?) < 0.005
-           AND r.data_recebimento BETWEEN DATE_SUB(?, INTERVAL 45 DAY) AND ?
+         WHERE r.tipo = 'cheque' AND (
+               (r.status = 'recebido' AND r.conta_recebimento_id = ? AND ABS(r.valor_recebido - ?) < 0.005 AND r.data_recebimento BETWEEN DATE_SUB(?, INTERVAL 45 DAY) AND ?)
+            OR (r.status IN ('pendente', 'devolvido') AND ABS(r.valor - ?) < 0.005 AND EXISTS (SELECT 1 FROM extrato_cheques x
+                WHERE x.situacao = 'compensando' AND x.conta_id = ? AND FIND_IN_SET(r.id, x.titulos))))
          ORDER BY r.data_recebimento DESC, r.id"
     );
-    $stmt->execute([$contaId, $valor, $data, $data]);
+    $stmt->execute([$contaId, $valor, $data, $data, $valor, $contaId]);
     return $stmt->fetchAll();
+}
+
+/**
+ * Cheque voltou: estorna a baixa (se já tinha compensado) e marca devolvido.
+ * Se ainda aguardava compensação, o depósito dele sai da espera.
+ */
+function devolverChequeExtrato(PDO $pdo, array $t, string $data, string $contaNome): void
+{
+    if ($t['status'] === 'recebido') {
+        estornarReceber($pdo, $t);
+    }
+    $stmt = $pdo->prepare('SELECT * FROM contas_receber WHERE id = ?');
+    $stmt->execute([$t['id']]);
+    devolverReceber($pdo, $stmt->fetch(), $data, 'Devolvido pelo banco (extrato ' . $contaNome . ')');
+    $pdo->prepare("UPDATE extrato_cheques SET situacao = 'devolvido', compensado_em = ?, observacao = 'Voltou antes de compensar' WHERE situacao = 'compensando' AND FIND_IN_SET(?, titulos)")
+        ->execute([$data, $t['id']]);
 }
 
 /** Números (3+ dígitos, sem zeros à esquerda) que aparecem no texto do lançamento. */
@@ -307,9 +336,12 @@ function lerChequesExtrato(PDO $pdo, array $conta, string $de, string $ate): str
         throw new RuntimeException($r['mensagem'] ?: 'O Inter recusou o extrato.');
     }
     $ja = $pdo->prepare('SELECT 1 FROM extrato_cheques WHERE conta_id = ? AND id_banco = ?');
-    $grava = $pdo->prepare('INSERT INTO extrato_cheques (conta_id, id_banco, data, operacao, valor, texto, situacao, titulos, observacao) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    // Depósito de cheque entra sem compensado_em (ainda bloqueado); o resto já vale na data.
+    $grava = $pdo->prepare('INSERT INTO extrato_cheques (conta_id, id_banco, data, operacao, valor, texto, situacao, titulos, observacao, compensado_em)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     $conta_ = (int) $conta['id'];
-    $n = ['baixado' => 0, 'conciliado' => 0, 'devolvido' => 0, 'boletos' => 0, 'conferir' => 0];
+    $n = ['baixado' => 0, 'conciliado' => 0, 'devolvido' => 0, 'boletos' => 0, 'conferir' => 0, 'compensando' => 0];
+    $lancamentos = [];
     foreach ($r['lancamentos'] as $l) {
         if ($l['valor'] <= 0 || !$l['data']) {
             continue;
@@ -319,12 +351,17 @@ function lerChequesExtrato(PDO $pdo, array $conta, string $de, string $ate): str
         if (!$doDeposito && ((int) ($conta['inter_cheques'] ?? 1) !== 1 || !lancamentoEhCheque($l))) {
             continue;
         }
+        $lancamentos[] = [$l, $doDeposito];
+    }
+    // Em ordem de data, depósitos antes das devoluções do mesmo dia (o cheque entra antes de voltar).
+    usort($lancamentos, fn ($a, $b) => [$a[0]['data'], $a[0]['operacao'] === 'D'] <=> [$b[0]['data'], $b[0]['operacao'] === 'D']);
+    foreach ($lancamentos as [$l, $doDeposito]) {
         $ja->execute([$conta_, $l['id']]);
         if ($ja->fetchColumn()) {
             continue;
         }
-        $texto = textoLancamentoExtrato($l);
         $devolucao = $l['operacao'] === 'D';
+        $texto = textoLancamentoExtrato($l);
         $pdo->beginTransaction();
         try {
             if ($doDeposito) {
@@ -334,42 +371,39 @@ function lerChequesExtrato(PDO $pdo, array $conta, string $de, string $ate): str
                 $rotulo = 'Boleto de depósito nº ' . $l['detalhes']['nossoNumero'];
                 if ($l['valor'] >= $soma - 0.05) {
                     baixarBoletoDeposito($pdo, $doDeposito, $l['data'], $l['valor'], $conta_);
-                    $grava->execute([$conta_, $l['id'], $l['data'], 'C', $l['valor'], $texto, 'baixado', $ids, $rotulo]);
+                    $grava->execute([$conta_, $l['id'], $l['data'], 'C', $l['valor'], $texto, 'baixado', $ids, $rotulo, $l['data']]);
                     registrarAtividadeUsuario(null, 'Sistema', 'contas_receber', 'baixa', $rotulo . ' pago no ' . $conta['nome'] . ' (extrato) em ' . formatDate($l['data']) . ' ' . formatMoney($l['valor']) . ': ' . implode(', ', array_map('rotuloTituloExtrato', $doDeposito)));
                     $n['boletos'] += count($doDeposito);
                 } else {
                     $grava->execute([$conta_, $l['id'], $l['data'], 'C', $l['valor'], $texto, 'conferir', $ids,
-                        $rotulo . ': pago ' . formatMoney($l['valor']) . ', mas os títulos somam ' . formatMoney($soma)]);
+                        $rotulo . ': pago ' . formatMoney($l['valor']) . ', mas os títulos somam ' . formatMoney($soma), $l['data']]);
                     $n['conferir']++;
                 }
             } elseif (!$devolucao) {
                 [$faz, $alvo] = casarDepositoCheque($pdo, $conta_, $l);
                 if ($faz === 'baixar') {
-                    baixarReceber($pdo, $alvo, $l['data'], $l['valor'], $conta_);
-                    $grava->execute([$conta_, $l['id'], $l['data'], 'C', $l['valor'], $texto, 'baixado', (string) $alvo['id'], null]);
-                    registrarAtividadeUsuario(null, 'Sistema', 'contas_receber', 'baixa', 'Cheque compensado no ' . $conta['nome'] . ' (extrato): ' . rotuloChequeExtrato($alvo) . ' recebido em ' . formatDate($l['data']));
-                    $n['baixado']++;
+                    // Só reserva o cheque: a baixa vem quando o saldo mostrar que compensou.
+                    $grava->execute([$conta_, $l['id'], $l['data'], 'C', $l['valor'], $texto, 'compensando', (string) $alvo['id'], null, null]);
+                    $n['compensando']++;
                 } elseif ($faz === 'conciliar') {
-                    $grava->execute([$conta_, $l['id'], $l['data'], 'C', $l['valor'], $texto, 'conciliado', (string) $alvo['id'], 'Já estava recebido (baixa à mão em ' . formatDate($alvo['data_recebimento']) . ')']);
+                    $grava->execute([$conta_, $l['id'], $l['data'], 'C', $l['valor'], $texto, 'conciliado', (string) $alvo['id'], 'Já estava recebido (baixa à mão em ' . formatDate($alvo['data_recebimento']) . ')', null]);
                     $n['conciliado']++;
                 } else {
-                    $grava->execute([$conta_, $l['id'], $l['data'], 'C', $l['valor'], $texto, 'conferir', null, $alvo]);
+                    $grava->execute([$conta_, $l['id'], $l['data'], 'C', $l['valor'], $texto, 'conferir', null, $alvo, null]);
                     $n['conferir']++;
                 }
             } else {
                 $cands = candidatosDevolucaoCheque($pdo, $conta_, $l['data'], $l['valor']);
                 [$t, $motivo] = escolherCheque($cands, $l);
                 if ($t) {
-                    estornarReceber($pdo, $t);
-                    $stmt = $pdo->prepare('SELECT * FROM contas_receber WHERE id = ?');
-                    $stmt->execute([$t['id']]);
-                    devolverReceber($pdo, $stmt->fetch(), $l['data'], 'Devolvido pelo banco (extrato ' . $conta['nome'] . ')');
-                    $grava->execute([$conta_, $l['id'], $l['data'], 'D', $l['valor'], $texto, 'devolvido', (string) $t['id'], null]);
-                    registrarAtividadeUsuario(null, 'Sistema', 'contas_receber', 'devolucao', 'Cheque devolvido no ' . $conta['nome'] . ' (extrato): ' . rotuloChequeExtrato($t) . ' em ' . formatDate($l['data']) . ' · baixa estornada');
+                    devolverChequeExtrato($pdo, $t, $l['data'], $conta['nome']);
+                    $grava->execute([$conta_, $l['id'], $l['data'], 'D', $l['valor'], $texto, 'devolvido', (string) $t['id'], null, $l['data']]);
+                    registrarAtividadeUsuario(null, 'Sistema', 'contas_receber', 'devolucao', 'Cheque devolvido no ' . $conta['nome'] . ' (extrato): ' . rotuloChequeExtrato($t) . ' em ' . formatDate($l['data'])
+                        . ($t['status'] === 'recebido' ? ' · baixa estornada' : ' · voltou antes de compensar'));
                     $n['devolvido']++;
                 } else {
                     $grava->execute([$conta_, $l['id'], $l['data'], 'D', $l['valor'], $texto, 'conferir', null,
-                        $motivo ? $motivo . ' (qual voltou)' : 'Nenhum cheque recebido nesta conta com este valor']);
+                        $motivo ? $motivo . ' (qual voltou)' : 'Nenhum cheque recebido nesta conta com este valor', $l['data']]);
                     $n['conferir']++;
                 }
             }
@@ -382,9 +416,77 @@ function lerChequesExtrato(PDO $pdo, array $conta, string $de, string $ate): str
     $revistos = (int) ($conta['inter_cheques'] ?? 1) === 1 ? reverChequesParaConferir($pdo, $conta) : ['baixado' => 0, 'conciliado' => 0];
     $n['baixado'] += $revistos['baixado'];
     $n['conciliado'] += $revistos['conciliado'];
-    return $n['baixado'] . ' cheque(s) baixado(s), ' . $n['conciliado'] . ' já recebido(s) conciliado(s), ' . $n['devolvido'] . ' devolvido(s), '
+    $saldo = compensarChequesPeloSaldo($pdo, $conta);
+    $n['baixado'] += $saldo['baixado'];
+    $aguardando = $pdo->prepare("SELECT COUNT(*) FROM extrato_cheques WHERE conta_id = ? AND situacao = 'compensando'");
+    $aguardando->execute([$conta_]);
+    $aguardando = (int) $aguardando->fetchColumn();
+    return $n['baixado'] . ' cheque(s) compensado(s) e baixado(s), ' . $n['conciliado'] . ' já recebido(s) conciliado(s), ' . $n['devolvido'] . ' devolvido(s), '
         . ($n['boletos'] ? $n['boletos'] . ' título(s) de boleto de depósito baixado(s), ' : '')
+        . ($aguardando ? $aguardando . ' depositado(s) aguardando compensação, ' : '')
+        . ($saldo['erro'] ? 'saldo não consultado (' . $saldo['erro'] . '), ' : '')
         . (chequesParaConferir($pdo, (int) $conta['id'])) . ' para conferir';
+}
+
+/**
+ * Consulta o saldo do Inter e baixa os depósitos de cheque que saíram do
+ * bloqueio. bloqueadoCheque é um total: os depósitos mais novos que cabem
+ * nele seguem bloqueados (compensa primeiro o mais antigo); os demais
+ * compensaram hoje. Sem resposta do saldo, nada muda (espera a próxima leitura).
+ */
+function compensarChequesPeloSaldo(PDO $pdo, array $conta): array
+{
+    $res = ['baixado' => 0, 'erro' => null];
+    $stmt = $pdo->prepare("SELECT * FROM extrato_cheques WHERE conta_id = ? AND operacao = 'C' AND compensado_em IS NULL ORDER BY data DESC, id DESC");
+    $stmt->execute([$conta['id']]);
+    $depositos = $stmt->fetchAll();
+    if (!$depositos) {
+        return $res;
+    }
+    interContextoTitulo(null, true);
+    $r = interChamarApi(contaParaIntegracao($conta), 'GET', '/banking/v2/saldo', null, contextoInter($pdo, $conta, 'extrato'));
+    if (!$r['ok'] || !is_numeric($r['resposta']['bloqueadoCheque'] ?? null)) {
+        $res['erro'] = $r['ok'] ? 'resposta sem bloqueadoCheque' : ($r['mensagem'] ?: 'HTTP ' . $r['status']);
+        return $res;
+    }
+    $bloqueado = (float) $r['resposta']['bloqueadoCheque'];
+    $hoje = date('Y-m-d');
+    $buscar = $pdo->prepare('SELECT r.*, e.nome AS emitente_nome FROM contas_receber r LEFT JOIN pessoas e ON e.id = r.emitente_id WHERE r.id = ?');
+    $somaBloqueada = 0.0;
+    foreach ($depositos as $x) {
+        if ($somaBloqueada + (float) $x['valor'] <= $bloqueado + 0.009) {
+            $somaBloqueada += (float) $x['valor']; // ainda bloqueado
+            continue;
+        }
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare('UPDATE extrato_cheques SET compensado_em = ? WHERE id = ?')->execute([$hoje, $x['id']]);
+            if ($x['situacao'] === 'compensando') {
+                $baixados = [];
+                foreach (array_filter(explode(',', (string) $x['titulos'])) as $id) {
+                    $buscar->execute([(int) $id]);
+                    $t = $buscar->fetch();
+                    if ($t && in_array($t['status'], ['pendente', 'devolvido'], true)) {
+                        // Um depósito com vários cheques: cada um pelo próprio valor; um só: pelo valor depositado.
+                        baixarReceber($pdo, $t, $hoje, str_contains((string) $x['titulos'], ',') ? (float) $t['valor'] : (float) $x['valor'], (int) $conta['id']);
+                        $baixados[] = $t;
+                    }
+                }
+                $pdo->prepare("UPDATE extrato_cheques SET situacao = 'baixado', observacao = ? WHERE id = ?")
+                    ->execute(['Depositado em ' . formatDate($x['data']) . ', compensado em ' . formatDate($hoje), $x['id']]);
+                if ($baixados) {
+                    registrarAtividadeUsuario(null, 'Sistema', 'contas_receber', 'baixa', 'Cheque compensado no ' . $conta['nome'] . ' (saldo do Inter sem bloqueio): '
+                        . implode(', ', array_map('rotuloChequeExtrato', $baixados)) . ' depositado em ' . formatDate($x['data']) . ', recebido em ' . formatDate($hoje));
+                    $res['baixado'] += count($baixados);
+                }
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+    }
+    return $res;
 }
 
 /**
@@ -401,10 +503,13 @@ function reverChequesParaConferir(PDO $pdo, array $conta): array
         $pdo->beginTransaction();
         try {
             [$faz, $alvo] = casarDepositoCheque($pdo, (int) $conta['id'], $l);
-            if ($faz === 'baixar') {
-                baixarReceber($pdo, $alvo, $x['data'], (float) $x['valor'], (int) $conta['id']);
+            if ($faz === 'baixar' && !$x['compensado_em']) {
+                // Ainda bloqueado no banco: espera a compensação (o saldo decide).
+                $pdo->prepare("UPDATE extrato_cheques SET situacao = 'compensando', titulos = ?, observacao = NULL WHERE id = ?")->execute([(string) $alvo['id'], $x['id']]);
+            } elseif ($faz === 'baixar') {
+                baixarReceber($pdo, $alvo, $x['compensado_em'], (float) $x['valor'], (int) $conta['id']);
                 $pdo->prepare("UPDATE extrato_cheques SET situacao = 'baixado', titulos = ?, observacao = NULL WHERE id = ?")->execute([(string) $alvo['id'], $x['id']]);
-                registrarAtividadeUsuario(null, 'Sistema', 'contas_receber', 'baixa', 'Cheque compensado no ' . $conta['nome'] . ' (extrato, revisto): ' . rotuloChequeExtrato($alvo) . ' recebido em ' . formatDate($x['data']));
+                registrarAtividadeUsuario(null, 'Sistema', 'contas_receber', 'baixa', 'Cheque compensado no ' . $conta['nome'] . ' (extrato, revisto): ' . rotuloChequeExtrato($alvo) . ' recebido em ' . formatDate($x['compensado_em']));
                 $n['baixado']++;
             } elseif ($faz === 'conciliar') {
                 $pdo->prepare("UPDATE extrato_cheques SET situacao = 'conciliado', titulos = ?, observacao = ? WHERE id = ?")

@@ -722,3 +722,9 @@ CREATE TABLE IF NOT EXISTS cdi_diario (
     data DATE PRIMARY KEY,
     taxa DECIMAL(12,8) NOT NULL COMMENT '% ao dia'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 2026-12-29: depósito de cheque só baixa quando compensa (saldo do Inter sem bloqueio)
+ALTER TABLE extrato_cheques
+    MODIFY situacao ENUM('baixado','devolvido','conferir','ignorado','conciliado','compensando') NOT NULL,
+    ADD COLUMN compensado_em DATE NULL AFTER observacao;
+UPDATE extrato_cheques SET compensado_em = data;
